@@ -63,8 +63,10 @@ Open `http://localhost:8000` to make an account and add a passkey (Windows Hello
 fingerprint, phone or security key). Set `QUORUMVAULT_ORIGIN` if people use another
 address, for example `https://vault.example.com`. Passkeys belong to that address.
 
-Then use `http://localhost:8000/vaults` to make a key, encrypt and store files, fetch
-your shares and open vaults, all in the browser.
+In the browser you can make a key, encrypt and store files, fetch your shares and open
+vaults. **Ask to open** sends a request to the guardians. Each guardian sees it live,
+checks who asks, and approves: their browser takes their share out of its box and locks
+it again for the person who asks. The server passes it on without being able to read it.
 
 The server gets only the encrypted vault and `.qbox` files. All encryption happens
 in the browser or on the command line:
@@ -106,6 +108,9 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 | Login | Passkeys (WebAuthn) with user verification; password login can be turned off | A false copy of the site can't use them |
 | Command line login | One-time code that is approved in the browser | The command line never sees the passkey |
 | Browser encryption | WebCrypto, plus noble-curves and noble-post-quantum in one bundled file | Same formats as the Python code, tested in both directions |
+| Approval | Share re-encrypted in the guardian's browser to the requester's key | The server can't collect shares, even with every approval |
+| Live updates | WebSocket with Origin check; messages carry no content | A page learns only that it should ask the API again |
+| Web app | React and TypeScript, built with esbuild | Strict CSP: scripts only from the server's own files |
 | Web session | HttpOnly, SameSite=Strict cookie plus a header of our own | Other sites and page scripts can't use it |
 | Server | PostgreSQL or SQLite, SQLAlchemy, Alembic | Stores ciphertext only; other people's items give 404 |
 | Search | BM25 and embeddings, joined by reciprocal rank fusion | Words find names and numbers, embeddings find meaning |
@@ -134,16 +139,21 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 - The web page can't replace shares yet. Use the dashboard or the command line.
 - An account without password login is lost if all its passkeys are lost. There is no recovery by e-mail.
 - A passkey protects the account. Only the `.qkey` file protects the shares, so keep a backup of it.
-- Any user can put a box in another user's inbox. There is no approval step yet.
+- Any user can put a box in another user's inbox.
+- A request ends after 48 hours, and its owner can stop it. The server enforces that, so a hacked server could ignore it. The number of guardians who must agree is enforced by the encryption.
+- An approval can't be taken back: the person who asked may already have the share. They can open that vault again later. Use `refresh` and delete the old vault to end that.
+- The server sees the reason of a request.
+- Live updates work with one server process.
 - The login limit works per address. Behind a proxy, all users share the proxy's address unless uvicorn is told to trust it.
 - The activity log records the dashboard only, not the command line.
 - The dashboard makes a temporary unencrypted copy of the files while it seals them, and leaves opened files in `workspace/opened`.
 - Symbolic links are skipped when sealing.
 
-## Browser crypto module
+## Web app
 
-`quorumvault/server/static/crypto.js` is built from `web/src/core.js` and from the crypto
-core of `quorumvault/recover.html`. After a change in either (Node.js 20 or newer):
+`quorumvault/server/static/app.js` is built from the React code in `web/src`.
+`crypto.js` is built from `web/src/core.js` and from the crypto core of
+`quorumvault/recover.html`. After a change (Node.js 20 or newer):
 
 ```
 cd web

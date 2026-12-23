@@ -7,16 +7,15 @@
 body { margin: 0; background: var(--steel); color: var(--ink); font: 16px/1.5 "Segoe UI", "Nirmala UI", system-ui, sans-serif; }
 h1, h2, h3 { font-family: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Nirmala UI", sans-serif; font-weight: 600; }
 header { background: var(--paint); color: #f2f7f5; padding: 12px 20px; }
-header div { max-width: 620px; margin: auto; display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
+header > div { max-width: 620px; margin: auto; display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
 h1 { font-size: 20px; margin: 0; } h2 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; } h3 { font-size: 19px; margin: 0 0 8px; }
 main { max-width: 660px; margin: auto; padding: 32px 20px 80px; }
 p { margin: 0 0 14px; } .soft { color: var(--soft); }
 section { border-top: 1px solid var(--line); padding: 20px 0; }
 .row + section, section + h2, section.warn { margin-top: 20px; }
 .row + div:not(:empty) { margin-top: 20px; }
-#message:empty { display: none; }
-#message { border-left: 5px solid var(--paint); background: var(--panel); padding: 10px 14px; margin-bottom: 20px; }
-#message.bad { border-color: var(--bad); color: var(--bad); }
+.message { border-left: 5px solid var(--paint); background: var(--panel); padding: 10px 14px; margin-bottom: 20px; }
+.message.bad { border-color: var(--bad); color: var(--bad); }
 label { display: block; font-weight: 600; font-size: 15px; margin-bottom: 12px; }
 input { display: block; width: 100%; margin-top: 4px; font: inherit; font-weight: 400; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 9px 10px; min-height: 44px; }
 button { font: inherit; font-weight: 600; min-height: 44px; padding: 8px 18px; border-radius: 4px; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
@@ -37,3 +36,14 @@ label.check { display: flex; gap: 10px; align-items: center; font-weight: 400; }
 fieldset { border: 0; border-top: 1px solid var(--line); margin: 0 0 8px; padding: 16px 0 8px; min-width: 0; } legend { padding: 0 10px 0 0; font-weight: 600; }
 .row + .row { margin-top: 10px; } .line.done { color: var(--paint); font-weight: 600; }
 @media (prefers-color-scheme: dark) { .line.done { color: var(--brass); } }
+nav { flex-wrap: wrap; } .count { background: var(--brass); color: #fff; border-radius: 10px; padding: 0 8px; margin-left: 6px; font-size: 14px; }
+@media (prefers-color-scheme: dark) { .count { color: #16211f; } }
+.dial { display: block; width: 240px; max-width: 100%; margin: 0 auto 16px; } .dial .track { fill: none; stroke: var(--paint); stroke-width: 16; }
+.dial .pin { fill: var(--steel); stroke: var(--line); stroke-width: 3; transition: transform .3s, fill .3s; } .dial .pin.in { fill: var(--brass); stroke: var(--brass); }
+.dial text { fill: var(--ink); text-anchor: middle; font-family: Bahnschrift, "DIN Alternate", sans-serif; } .dial .big { font-size: 52px; font-weight: 600; } .dial .small { font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .dial .pin { transition: none; } }
+.request { background: var(--panel); border-top: 5px solid var(--brass); padding: 16px 18px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.said { border-left: 3px solid var(--line); padding-left: 12px; margin: 0 0 12px; white-space: pre-wrap; }
+.pages { border-bottom: 1px solid var(--line); margin-bottom: 24px; } .pages a { padding: 10px 0; text-decoration: none; font-weight: 600; min-height: 44px; }
+.pages a[aria-current] { box-shadow: inset 0 -4px var(--paint); }
+.row + .line { margin-top: 0; }

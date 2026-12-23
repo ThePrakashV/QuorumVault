@@ -15,7 +15,16 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+)
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -29,13 +38,14 @@ from starlette.requests import HTTPConnection
 from .. import VaultError, __version__, vault as v
 from ..identity import MAGIC as BOX_MAGIC
 from ..identity import PublicKey
-from . import auth, passkeys
+from . import auth, passkeys, requests
 from .db import LoginSession, StoredBox, StoredVault, User, VaultEvent, connect, upgrade
+from .live import Hub
 
 MB = 1024 * 1024
 SMALL_BODY = 64 * 1024
 HERE = Path(__file__).parent
-PAGES = {"/": "account.html", "/vaults": "vaults.html"}
+PAGES = ("/", "/vaults", "/requests", "/account")  # one React app shows all of them
 CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ"  # no vowels, so no words and nothing to mix up
 
 Username = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_.-]{2,31}$")]
@@ -159,7 +169,18 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
                             secure=site.scheme == "https", samesite="strict")
         return response
 
+    hub = Hub()
     app.include_router(passkeys.router(Db, Me, origin, site.hostname, logged_in))
+    app.include_router(requests.router(Db, Me, hub, note))
+
+    def find_user_id(token: str | None) -> int | None:
+        with new_session() as db:
+            user = auth.find_user(db, token)
+            return user.id if user else None
+
+    @app.websocket("/v1/live")
+    async def live(socket: WebSocket):
+        await hub.serve(socket, origin, find_user_id)
 
     # --- accounts ---
 
@@ -167,7 +188,7 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
         if request.headers.get("host") != site.netloc:
             # Passkeys don't work at 127.0.0.1. The browser keeps the part after #.
             return RedirectResponse(origin + request.url.path)
-        return FileResponse(HERE / PAGES[request.url.path], headers={
+        return FileResponse(HERE / "app.html", headers={
             "Content-Security-Policy":
                 "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                 "img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
@@ -323,6 +344,7 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
             db.add_all(rows)
             note(db, row, me, "stored")
             db.commit()
+            hub.tell((b.guardian_id for b in rows), "vaults")
         except BaseException:
             for p in written:
                 p.unlink(missing_ok=True)
@@ -358,8 +380,10 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
     def delete_vault(id: str, me: Me, db: Db):
         vault = own_vault(db, me, id)
         files = [data / vault.id, *(data / b.id for b in vault.boxes)]
+        people = [b.guardian_id for b in vault.boxes]
         db.delete(vault)
         db.commit()
+        hub.tell(people, "vaults")
         for path in files:
             path.unlink(missing_ok=True)
         return {"ok": True}
@@ -380,6 +404,7 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
         box.received = box.received or int(time.time())
         note(db, box.vault, me, "share downloaded")
         db.commit()
+        hub.tell([box.vault.owner_id], "vaults")
         return FileResponse(data / box.id, media_type="application/octet-stream")
 
     return app

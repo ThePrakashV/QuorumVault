@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     event,
     true,
@@ -103,6 +104,39 @@ class VaultEvent(Base):
     username: Mapped[str] = mapped_column(String(32))
     event: Mapped[str] = mapped_column(String(40))
     time: Mapped[int] = mapped_column(BigInteger)
+
+
+class OpenRequest(Base):
+    __tablename__ = "open_requests"
+    __table_args__ = (UniqueConstraint("stored_vault_id", "requester_id",
+                                       name="one_request_per_person"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    stored_vault_id: Mapped[str] = mapped_column(
+        ForeignKey("vaults.id", ondelete="CASCADE"), index=True)
+    requester_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    key_digest: Mapped[str] = mapped_column(String(64))  # shares must be locked for this key
+    reason: Mapped[str] = mapped_column(String(300))
+    created: Mapped[int] = mapped_column(BigInteger)
+    expires: Mapped[int] = mapped_column(BigInteger)
+    vault: Mapped[StoredVault] = relationship()
+    requester: Mapped[User] = relationship()
+    decisions: Mapped[list["Decision"]] = relationship(passive_deletes="all")
+
+
+class Decision(Base):
+    __tablename__ = "decisions"
+    __table_args__ = (UniqueConstraint("request_id", "guardian_id",
+                                       name="one_decision_per_guardian"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    request_id: Mapped[str] = mapped_column(
+        ForeignKey("open_requests.id", ondelete="CASCADE"), index=True)
+    guardian_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    approved: Mapped[bool]
+    boxes: Mapped[str] = mapped_column(Text)  # JSON list; readable only by the requester
+    time: Mapped[int] = mapped_column(BigInteger)
+    guardian: Mapped[User] = relationship()
 
 
 def connect(url: str) -> Engine:
