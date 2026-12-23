@@ -253,6 +253,30 @@ def unseal(vault: Path, shares: list[tuple[Share, str | None]], target: Path) ->
             shutil.rmtree(temp, ignore_errors=True)
 
 
+def read_files(vault: Path, shares: list[tuple[Share, str | None]],
+               limit: int = 200 * 1024 * 1024) -> dict[str, bytes]:
+    """Decrypt into memory only. Nothing readable is written to the disk."""
+    files, total = {}, 0
+    with open(vault, "rb") as f:
+        header = _read_header(f)
+        dek = _unwrap(header, shares)
+        payload = DecryptReader(f, _hkdf(dek, header.vault_id, "quorumvault/payload/v1"))
+        try:
+            with tarfile.open(fileobj=payload, mode="r|gz") as tar:
+                for item in tar:
+                    if not item.isfile():
+                        continue
+                    total += item.size
+                    if total > limit:
+                        raise VaultError(f"The files are larger than {limit // 1024 ** 2} MB. "
+                                         "Open the vault into a folder instead.")
+                    files[item.name] = tar.extractfile(item).read()
+            payload.drain()  # proves that nothing was cut off
+        except tarfile.TarError as e:
+            raise VaultError(f"Could not unpack the vault: {e}") from None
+    return files
+
+
 def refresh(vault: Path, shares: list[tuple[Share, str | None]], new_vault: Path,
             policy: Policy | None = None,
             passphrases: dict[tuple[str, str], str] | None = None) -> list[Share]:

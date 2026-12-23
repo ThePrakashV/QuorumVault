@@ -47,6 +47,9 @@ button.main { background: var(--paint); border-color: var(--paint); color: #fff;
 :focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
 .mono { font-family: Consolas, ui-monospace, monospace; font-size: 14px; overflow-wrap: anywhere; }
 .table { overflow-x: auto; } table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 8px 12px 8px 0; border-top: 1px solid var(--line); vertical-align: top; } th { white-space: nowrap; }
+.answer { background: var(--panel); border-top: 5px solid var(--paint); padding: 16px 20px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.answer .text { white-space: pre-wrap; margin: 8px 0 12px; } .answer .text button { min-height: 0; padding: 0 7px; margin: 0 2px; font-size: 14px; border-color: var(--brass); }
+details { margin-bottom: 12px; } summary { cursor: pointer; font-weight: 600; } blockquote { margin: 8px 0 14px; padding-left: 14px; border-left: 3px solid var(--brass); white-space: pre-wrap; font-size: 15px; }
 @media (max-width: 800px) { .split { grid-template-columns: minmax(0, 1fr); gap: 20px; } .side { position: static; order: -1; } .dial { max-width: 220px; } main { padding: 24px 16px 60px; } }
 @media (prefers-reduced-motion: reduce) { .dial .pin { transition: none; } }
 </style>
@@ -80,6 +83,16 @@ async function api(path, body, method) {
     throw new Error(typeof detail === "string" ? detail : detail ? `${detail[0].loc.at(-1)}: ${detail[0].msg}` : `Error ${r.status}`);
   }
   return r;
+}
+async function* lines(...a) { // the server sends one JSON object per line
+  const reader = (await api(...a)).body.pipeThrough(new TextDecoderStream()).getReader();
+  for (let rest = "";;) {
+    const { value, done } = await reader.read();
+    const parts = (rest + (value || "")).split("\n");
+    rest = done ? "" : parts.pop();
+    for (const p of parts.filter(Boolean)) { const x = JSON.parse(p); if (x.error) throw new Error(x.error); yield x; }
+    if (done) return;
+  }
 }
 const get = async (...a) => (await api(...a)).json();
 const form = parts => { const f = new FormData(); for (const [k, x] of parts) f.append(k, x); return f; };
@@ -199,7 +212,7 @@ const VIEWS = {
       if (v.error) { root.append(h("div", { className: "vault" }, h("h3", {}, v.name), h("p", { className: "bad" }, v.error))); continue; }
       root.append(h("div", { className: "vault" }, h("h3", {}, v.name), ruleList(v.policy),
         h("p", { className: "soft" }, `Made ${new Date(v.created).toLocaleDateString()}, share set ${v.epoch}, ${v.size < 1e6 ? Math.ceil(v.size / 1e3) + " KB" : (v.size / 1e6).toFixed(1) + " MB"}`),
-        h("div", { className: "row" }, act("Open", () => show("Open", v.name), "main"), act("Replace shares", () => show("Replace shares", v.name))), bundles(v, () => show("Vaults", null, true))));
+        h("div", { className: "row" }, act("Open", () => show("Open", v.name), "main"), act("Ask", () => { if (room && room.vault !== v.name) throw new Error(`Lock ${room.vault} first. Only one vault can be open for questions.`); return show("Ask", v.name); }), act("Replace shares", () => show("Replace shares", v.name))), bundles(v, () => show("Vaults", null, true))));
     }
   },
   "New vault": async root => {
@@ -213,8 +226,9 @@ const VIEWS = {
         await show("Vaults"); say("Sealed. Download the guardian files now. Your original files are still where they were.");
       }, "main")), side));
   },
-  Open: (root, name) => unlock(root, name, false),
-  "Replace shares": (root, name) => unlock(root, name, true),
+  Open: (root, name) => unlock(root, name, "Open"),
+  "Replace shares": (root, name) => unlock(root, name, "Replace shares"),
+  Ask: (root, name) => room ? root.append(room.view) : unlock(root, name, "Ask"),
   "Guardian keys": async root => {
     const name = h("input"), phrase = h("input", { type: "password", autocomplete: "new-password" }), result = h("div");
     const box = h("input", { type: "file", accept: ".qbox" }), key = h("input", { type: "file", accept: ".qkey" }), pass = h("input", { type: "password", autocomplete: "off" });
@@ -244,10 +258,61 @@ const VIEWS = {
   },
 };
 
-async function unlock(root, name, replacing) {
+// ---- questions ----
+let room = null; // { vault, view }: the vault whose text is in the memory of the dashboard
+const remember = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, x) => { try { localStorage.setItem(k, x); } catch { /* fine */ } } };
+const picker = (key, names, extra = []) => h("select", { onchange: e => remember.set(key, e.target.value) }, ...[...names.map(n => [n, n]), ...extra].map(([value, text]) => h("option", { value, selected: value === remember.get(key) }, text)));
+
+async function askSetup() {
+  const m = await get("ai/models"), box = h("div");
+  if (!m.chat.length) box.append(h("p", { className: "bad" }, "Ollama has no local chat model yet. In a command window, run for example: ollama pull qwen3:4b"));
+  const embed = picker("embed", m.embed, [["", "Words only"]]);
+  box.append(field("Search by meaning with", embed));
+  if (!m.embed.length) box.append(h("p", { className: "soft" }, "Search works better with an embedding model. Run for example: ollama pull nomic-embed-text"));
+  if (m.cloud.length) box.append(h("p", { className: "soft" }, `Not offered, because they send text to ollama.com: ${m.cloud.join(", ")}`));
+  return { box, embed, chat: m.chat };
+}
+function openRoom(ready, chat) {
+  const answers = h("div"), question = h("textarea", { rows: 2, maxLength: 1000 }), model = picker("chat", chat), skipped = ready.files.filter(f => f.problem);
+  const send = act("Ask", async () => {
+    const q = question.value.trim();
+    if (!q) throw new Error("Write a question.");
+    const text = h("div", { className: "text" }, "Searching…"), end = h("div"), card = h("div", { className: "answer" }, h("strong", {}, q), text, end);
+    answers.prepend(card);
+    let answer = "", sources = [];
+    try {
+      for await (const x of lines("ai/ask", { room: ready.room, question: q, model: model.value })) {
+        if (x.sources) { sources = x.sources; text.textContent = "Reading the passages…"; }
+        if (x.text) { answer += x.text; text.textContent = answer; }
+        if (x.done && x.found) {
+          const list = h("details", {}, h("summary", {}, `Passages it was given (${sources.length})`), ...sources.map((s, i) => h("div", {}, h("strong", {}, `${i + 1}. ${s.file}${s.page ? `, page ${s.page}` : ""}`), h("blockquote", {}, s.text))));
+          // Plain text and buttons only. Nothing in an answer can load or open anything.
+          text.replaceChildren(...answer.split(/(\[(?:passage |source )?\d+(?:\s*,\s*\d+)*\])/i).map((part, i) => {
+            if (i % 2 === 0) return part;
+            const n = +part.match(/\d+/)[0];
+            return sources[n - 1] ? h("button", { type: "button", title: sources[n - 1].file, onclick: () => { list.open = true; list.children[n].scrollIntoView({ block: "center" }); } }, part.replace(/[^\d, ]/g, "").trim()) : part;
+          }));
+          end.append(...x.warnings.map(w => h("p", { className: "bad" }, w)), list);
+        }
+      }
+      question.value = "";
+    } catch (e) { text.textContent = answer || "No answer."; end.append(h("p", { className: "bad" }, e.message)); }
+  }, "main");
+  question.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!send.disabled) send.click(); } };
+  const view = h("div", {}, h("h2", {}, `Ask about ${ready.vault}`),
+    h("p", { className: "soft" }, "The text is only in this computer's memory. It is dropped when you lock it, after 15 minutes without a question, or when the dashboard stops. Models make mistakes: check the passages."),
+    skipped.length ? h("details", {}, h("summary", {}, `${skipped.length} of ${ready.files.length} files can't be searched`), ...skipped.map(f => h("div", {}, `${f.name}: ${f.problem}`))) : null,
+    field("Question", question), h("div", { className: "cols" }, field("Model", model)),
+    h("div", { className: "row" }, send, act("Lock", async () => { await api("ai/lock", {}); room = null; await show("Vaults"); say("Locked. The text is gone from memory."); })), h("p"), answers);
+  room = { vault: ready.vault, view };
+}
+
+async function unlock(root, name, mode) {
+  const replacing = mode === "Replace shares", asking = mode === "Ask";
   const all = (await get("vaults")).filter(v => !v.error);
   if (!all.length) return VIEWS.Vaults(root);
-  const v = all.find(x => x.name === name) || all[0], shares = [], side = h("div", { className: "side" }), added = h("div"), verb = replacing ? "Replace shares" : "Open vault";
+  const v = all.find(x => x.name === name) || all[0], shares = [], side = h("div", { className: "side" }), added = h("div"), verb = replacing ? mode : asking ? "Open for questions" : "Open vault";
+  const setup = asking ? await askSetup() : null;
   const code = h("textarea", { rows: 4, placeholder: "QVS1-...", spellcheck: false }), files = h("input", { type: "file", multiple: true, accept: ".txt,.zip" });
   const policy = { need: v.policy.need, groups: v.policy.groups.map(g => ({ name: g.name, threshold: g.threshold, members: g.members.map(person) })) };
   const go = act(verb, async () => {
@@ -255,6 +320,12 @@ async function unlock(root, name, replacing) {
     if (replacing) {
       await api("refresh", { ...body, policy: payload(policy) });
       await show("Vaults"); say(`Shares replaced. Hand out the new files, then delete old copies of ${v.name}: old shares still open those.`);
+    } else if (asking) {
+      for await (const x of lines("ai/open", { ...body, embed_model: setup.embed.value || null })) {
+        if (x.status) say(x.status);
+        if (x.room) openRoom(x, setup.chat);
+      }
+      await show("Ask");
     } else {
       const r = await get("open", body);
       say(`Opened ${r.files.length} file(s) in ${r.folder}`);
@@ -274,12 +345,12 @@ async function unlock(root, name, replacing) {
     shares.push(s); draw();
   };
   files.onchange = async () => { say(""); try { for (const f of files.files) await add(["file", f]); } catch (e) { say(e.message, true); } files.value = ""; };
-  root.append(h("div", { className: "split" }, h("div", {}, h("h2", {}, replacing ? "Replace the shares" : "Open together"),
-    h("p", { className: "soft" }, replacing ? "Use this when a share is lost or a guardian changes. Enough current guardians must agree first." : "Add shares until enough guardians agree."),
-    field("Vault", h("select", { onchange: e => show(replacing ? "Replace shares" : "Open", e.target.value) }, all.map(x => h("option", { value: x.name, selected: x === v }, x.name)))),
+  root.append(h("div", { className: "split" }, h("div", {}, h("h2", {}, replacing ? "Replace the shares" : asking ? "Ask your documents" : "Open together"),
+    h("p", { className: "soft" }, replacing ? "Use this when a share is lost or a guardian changes. Enough current guardians must agree first." : asking ? "A model on this computer answers from the files in a vault. First, enough guardians must agree." : "Add shares until enough guardians agree."),
+    field("Vault", h("select", { onchange: e => show(mode, e.target.value) }, all.map(x => h("option", { value: x.name, selected: x === v }, x.name)))),
     added, field("Share files (README.txt or .zip)", files), field("Or paste a share code", code),
     act("Add share", async () => { await add(["code", code.value]); code.value = ""; }),
-    replacing ? h("div", {}, h("h3", {}, "New guardians and rules"), editor(policy, () => {})) : null, h("p"), go), side));
+    replacing ? h("div", {}, h("h3", {}, "New guardians and rules"), editor(policy, () => {})) : null, setup ? setup.box : null, h("p"), go), side));
   draw();
 }
 

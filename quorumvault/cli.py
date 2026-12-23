@@ -219,6 +219,53 @@ def cmd_serve(args) -> None:
     serve(args.workspace, args.port, not args.no_browser)
 
 
+def cmd_ask(args) -> None:
+    from .ai.assistant import Library, ask
+    from .ai.ollama import Ollama
+    ollama = Ollama()
+    models = ollama.models()
+    chat = args.model or next(iter(models["chat"]), None)
+    embed = args.embed or next(iter(models["embed"]), None)
+    if not chat:
+        raise VaultError("No local chat model is installed. Get one with ollama pull.")
+    ollama.require_local(chat, "chat")
+    if embed:
+        ollama.require_local(embed, "embed")
+    files = v.read_files(args.vault, load_shares(args))
+    library = Library(files, ollama, embed, lambda text: print(f"  {text}"))
+    for f in library.files:
+        if f["problem"]:
+            print(f"  Skipped {f['name']}: {f['problem']}")
+    print(f"Model: {chat}. Search: words{f' and meaning ({embed})' if embed else ' only'}. "
+          "An empty line ends.")
+    try:
+        while question := input("\nQuestion: ").strip():
+            sources = []
+            try:
+                for event in ask(library, ollama, chat, question):
+                    sources = event.get("sources", sources)
+                    print(event.get("text", ""), end="", flush=True)
+                    if event.get("done"):
+                        print()
+                        for warning in event["warnings"]:
+                            print(f"  ! {warning}")
+                        for n, x in enumerate(sources if event["found"] else [], 1):
+                            page = f", page {x['page']}" if x["page"] else ""
+                            print(f"  [{n}] {x['file']}{page}: {' '.join(x['text'].split())[:90]}")
+            except VaultError as e:
+                print(f"\nError: {e}")
+    except (EOFError, KeyboardInterrupt):
+        print()
+    finally:
+        for name in filter(None, (chat, embed)):
+            ollama.unload(name)
+
+
+def cmd_evaluate(args) -> None:
+    from .ai.evaluate import evaluate
+    evaluate(args.questions, args.embed, args.model)
+
+
 def cmd_server(args) -> None:
     from .server.app import run
     run(args.host, args.port)
@@ -295,6 +342,19 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--workspace", type=Path, default=Path("workspace"))
     c.add_argument("--no-browser", action="store_true")
     c.set_defaults(run=cmd_serve)
+
+    c = sub.add_parser("ask", help="ask questions about the documents, with a local Ollama model")
+    c.add_argument("vault", type=Path)
+    share_args(c)
+    c.add_argument("--model", help="chat model (default: the first one installed)")
+    c.add_argument("--embed", help="embedding model (default: the first one installed)")
+    c.set_defaults(run=cmd_ask)
+
+    c = sub.add_parser("evaluate", help="measure search and answers with known questions")
+    c.add_argument("questions", type=Path)
+    c.add_argument("--model", help="chat model; without it only the search is measured")
+    c.add_argument("--embed", help="embedding model; without it only words are searched")
+    c.set_defaults(run=cmd_evaluate)
 
     c = sub.add_parser("server", help="start the multi-user server")
     c.add_argument("--host", default="127.0.0.1")

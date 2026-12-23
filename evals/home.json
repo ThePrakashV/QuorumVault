@@ -1,0 +1,26 @@
+{
+  "folder": "home",
+  "questions": [
+    {"question": "How much is the rent every month?", "file": "lease.txt", "answer": ["18,500", "18500"]},
+    {"question": "What happens if I pay the rent late?", "file": "lease.txt", "answer": ["200"]},
+    {"question": "When will I get my security deposit back?", "file": "lease.txt", "answer": ["30 days"]},
+    {"question": "How long before moving out must I tell the landlord?", "file": "lease.txt", "answer": ["two months", "2 months"]},
+    {"question": "Can I have a cat in the flat?", "file": "lease.txt", "answer": ["permission"]},
+    {"question": "What is our health policy number?", "file": "health_insurance.md", "answer": ["HX-20417-88"]},
+    {"question": "How soon must we call the insurer in an emergency?", "file": "health_insurance.md", "answer": ["24 hours"]},
+    {"question": "Will they pay for my glasses?", "file": "health_insurance.md", "answer": ["not covered"]},
+    {"question": "When is the premium due?", "file": "health_insurance.md", "answer": ["12 August"]},
+    {"question": "Where is the spare car key?", "file": "car.txt", "answer": ["green tin"]},
+    {"question": "At how many km is the next service?", "file": "car.txt", "answer": ["51,000", "51000"]},
+    {"question": "How much air goes in the back tyres?", "file": "car.txt", "answer": ["30 psi"]},
+    {"question": "When does the fixed deposit mature?", "file": "bank_letter.txt", "answer": ["27 November 2027"]},
+    {"question": "Who gets the bank money if something happens to me?", "file": "bank_letter.txt", "answer": ["Divya"]},
+    {"question": "தண்ணீர் லாரி எந்த நாட்களில் வரும்?", "file": "வீட்டு_குறிப்புகள்.txt", "answer": ["செவ்வாய்"]},
+    {"question": "நிலப் பத்திரம் எங்கே உள்ளது?", "file": "வீட்டு_குறிப்புகள்.txt", "answer": ["212"]},
+    {"question": "Rent evlo?", "file": "lease.txt", "answer": ["18,500", "18500"]},
+    {"question": "What is the wifi password?", "file": null},
+    {"question": "How much is the home loan?", "file": null},
+    {"question": "When does my passport expire?", "file": null},
+    {"question": "Which school does Nila go to?", "file": null}
+  ]
+}

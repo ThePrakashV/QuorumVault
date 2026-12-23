@@ -19,6 +19,22 @@ It opens `http://127.0.0.1:8765` in your browser: make a vault, hand out shares,
 open it together, replace shares, make guardian keys and see the activity log.
 Everything stays in the `workspace` folder. Stop it with Ctrl+C.
 
+### Ask your documents
+
+With [Ollama](https://ollama.com) installed, the Ask page answers questions from the
+files in a vault (txt, md, csv, pdf, docx and similar) and shows the passages it used.
+
+```
+ollama pull qwen3:4b
+ollama pull nomic-embed-text      (or bge-m3 for Tamil and other languages)
+python -m quorumvault ask family.qvault -s SHARE1 -s SHARE2
+python -m quorumvault evaluate evals/home.json --embed nomic-embed-text:latest --model qwen3:4b
+```
+
+The files are decrypted into memory only, after enough guardians agree. The text goes to
+Ollama on this computer and nowhere else: other addresses, proxies and Ollama's cloud
+models are refused. Locking, or 15 minutes without a question, drops the text.
+
 ## Command line
 
 ```
@@ -92,6 +108,8 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 | Browser encryption | WebCrypto, plus noble-curves and noble-post-quantum in one bundled file | Same formats as the Python code, tested in both directions |
 | Web session | HttpOnly, SameSite=Strict cookie plus a header of our own | Other sites and page scripts can't use it |
 | Server | PostgreSQL or SQLite, SQLAlchemy, Alembic | Stores ciphertext only; other people's items give 404 |
+| Search | BM25 and embeddings, joined by reciprocal rank fusion | Words find names and numbers, embeddings find meaning |
+| Answers | Local model without tools; plain-text output; checked citations and numbers | A hostile document can cause a wrong answer, but nothing more |
 | Recovery page | WebCrypto, with a CSP that blocks all network access | Nothing leaves the device |
 
 ## Limits
@@ -107,6 +125,9 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 - Someone who can write to the activity log can rebuild the whole chain. Note the latest hash elsewhere.
 - The server sees usernames, vault names, guardian names, rules, sizes and times.
 - A hacked server could hand out a false public key. Compare fingerprints. `get-key` warns when a saved key changes.
+- Answers can be wrong. The checks find missing sources and numbers that are in no passage, not every mistake.
+- Each question stands alone; the model doesn't remember the one before. Scans and photos aren't searched.
+- The operating system may write memory to its page file. Python can't reliably erase text from memory.
 - In the browser, the server delivers the code that encrypts. A hacked server could send bad code to its visitors. The command line and a saved `recover.html` don't have this weakness.
 - The browser keeps the locked `.qkey` file in its storage. Its passphrase protects it, so choose a long one.
 - The web page handles whole files in memory. Use the command line for very large files.

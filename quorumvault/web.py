@@ -16,6 +16,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from . import VaultError, vault as v
+from .ai import routes as ai
+from .ai.routes import ShareIn
 from .audit import AuditLog
 from .bundle import read_share, write_bundles
 from .cli import label
@@ -51,11 +53,6 @@ class PolicyIn(BaseModel):
         people = [((g.name.strip(), m.name.strip()), m) for g in self.groups for m in g.members]
         return (policy, {who: m.passphrase for who, m in people if m.passphrase},
                 {who: PublicKey.load(m.public_key) for who, m in people if m.public_key})
-
-
-class ShareIn(BaseModel):
-    code: str
-    passphrase: str | None = None
 
 
 class OpenIn(BaseModel):
@@ -263,6 +260,7 @@ def create_app(workspace: Path, token: str, hosts: set[str]) -> FastAPI:
         except VaultError as e:
             return {"entries": [], "problem": str(e)}
 
+    app.include_router(ai.router(vault_path, pairs, log))
     return app
 
 
