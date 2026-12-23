@@ -190,7 +190,7 @@ async function decryptVault(v, chosen, passOf) {
   const groups = new Map();
   for (const list of chosen) {
     const parts = new Map();
-    for (const s of list) parts.set(s.member, await reveal(s, passOf(s)));
+    for (const s of list) parts.set(s.member, await reveal(s, s.locked ? passOf(s) : null));
     groups.set(list[0].group, combine(parts));
   }
   const id = unhex(v.id), kek = await hkdf(combine(groups), id, "quorumvault/kek/v1");

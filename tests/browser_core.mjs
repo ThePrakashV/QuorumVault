@@ -17,7 +17,10 @@ try {
   }
   const chosen = api.choose(vault, shares);
   if (!chosen) throw new Error("Not enough shares");
-  const files = await api.decryptVault(vault, chosen, s => phrases.get(s));
+  const files = await api.decryptVault(vault, chosen, s => {
+    if (!s.locked) throw new Error("asked for a passphrase that doesn't exist"); // the page has no such input
+    return phrases.get(s);
+  });
   console.log(JSON.stringify(Object.fromEntries(files.map(f => [f.name, Buffer.from(f.body).toString("base64")]))));
 } catch (e) {
   console.log(JSON.stringify({ error: e.message }));

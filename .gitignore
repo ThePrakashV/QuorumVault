@@ -13,3 +13,4 @@ recovered*/
 workspace/
 server-data/
 PHASE_*.md
+node_modules/

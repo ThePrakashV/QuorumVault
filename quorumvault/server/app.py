@@ -16,7 +16,8 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -33,7 +34,8 @@ from .db import LoginSession, StoredBox, StoredVault, User, VaultEvent, connect,
 
 MB = 1024 * 1024
 SMALL_BODY = 64 * 1024
-PAGE = Path(__file__).with_name("account.html")
+HERE = Path(__file__).parent
+PAGES = {"/": "account.html", "/vaults": "vaults.html"}
 CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ"  # no vowels, so no words and nothing to mix up
 
 Username = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_.-]{2,31}$")]
@@ -161,17 +163,25 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
 
     # --- accounts ---
 
-    @app.get("/", include_in_schema=False)
     def page(request: Request):
         if request.headers.get("host") != site.netloc:
-            return RedirectResponse(origin + "/")  # passkeys don't work at 127.0.0.1
-        nonce = secrets.token_urlsafe(16)
-        return HTMLResponse(PAGE.read_text(encoding="utf-8").replace("__NONCE__", nonce), headers={
+            # Passkeys don't work at 127.0.0.1. The browser keeps the part after #.
+            return RedirectResponse(origin + request.url.path)
+        return FileResponse(HERE / PAGES[request.url.path], headers={
             "Content-Security-Policy":
-                f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                "connect-src 'self'; img-src data:; form-action 'none'; base-uri 'none'; "
-                "frame-ancestors 'none'",
-            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+            "Referrer-Policy": "no-referrer", "Cache-Control": "no-cache"})
+
+    for path in PAGES:
+        app.get(path, include_in_schema=False)(page)
+
+    @app.get("/static/recover.html", include_in_schema=False)
+    def recover_page():
+        """The template for offline bundles, as text so that nobody runs it here."""
+        return FileResponse(HERE.parent / "recover.html", media_type="text/plain")
+
+    app.mount("/static", StaticFiles(directory=HERE / "static"))
 
     @app.get("/healthz")
     def health(db: Db):

@@ -176,10 +176,16 @@ def test_logout_everywhere(app):
 
 
 def test_page(app):
-    page = browser(app).get("/")
-    assert "__NONCE__" not in page.text and "'nonce-" in page.headers["content-security-policy"]
-    moved = TestClient(app, base_url="http://127.0.0.1:8000").get("/", follow_redirects=False)
-    assert moved.headers["location"] == ORIGIN + "/"
+    for path in ("/", "/vaults"):
+        page = browser(app).get(path)
+        policy = page.headers["content-security-policy"]
+        assert "default-src 'none'" in policy and "unsafe" not in policy
+        assert "<script>" not in page.text and "<style" not in page.text
+        moved = TestClient(app, base_url="http://127.0.0.1:8000").get(path, follow_redirects=False)
+        assert moved.headers["location"] == ORIGIN + path
+    assert browser(app).get("/static/recover.html").headers["content-type"].startswith("text/plain")
+    assert browser(app).get("/static/crypto.js").status_code == 200
+    assert browser(app).get("/static/../auth.py").status_code == 404
 
 
 def test_unfinished_steps_are_limited(app):

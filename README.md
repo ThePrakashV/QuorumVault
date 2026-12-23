@@ -47,8 +47,11 @@ Open `http://localhost:8000` to make an account and add a passkey (Windows Hello
 fingerprint, phone or security key). Set `QUORUMVAULT_ORIGIN` if people use another
 address, for example `https://vault.example.com`. Passkeys belong to that address.
 
+Then use `http://localhost:8000/vaults` to make a key, encrypt and store files, fetch
+your shares and open vaults, all in the browser.
+
 The server gets only the encrypted vault and `.qbox` files. All encryption happens
-in the client:
+in the browser or on the command line:
 
 ```
 python -m quorumvault remote login http://localhost:8000          (browser and passkey)
@@ -86,6 +89,7 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 | Accounts | Argon2id (64 MiB, 3 passes), hashed session tokens, login limits | A stolen database gives neither passwords nor sessions |
 | Login | Passkeys (WebAuthn) with user verification; password login can be turned off | A false copy of the site can't use them |
 | Command line login | One-time code that is approved in the browser | The command line never sees the passkey |
+| Browser encryption | WebCrypto, plus noble-curves and noble-post-quantum in one bundled file | Same formats as the Python code, tested in both directions |
 | Web session | HttpOnly, SameSite=Strict cookie plus a header of our own | Other sites and page scripts can't use it |
 | Server | PostgreSQL or SQLite, SQLAlchemy, Alembic | Stores ciphertext only; other people's items give 404 |
 | Recovery page | WebCrypto, with a CSP that blocks all network access | Nothing leaves the device |
@@ -103,6 +107,10 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 - Someone who can write to the activity log can rebuild the whole chain. Note the latest hash elsewhere.
 - The server sees usernames, vault names, guardian names, rules, sizes and times.
 - A hacked server could hand out a false public key. Compare fingerprints. `get-key` warns when a saved key changes.
+- In the browser, the server delivers the code that encrypts. A hacked server could send bad code to its visitors. The command line and a saved `recover.html` don't have this weakness.
+- The browser keeps the locked `.qkey` file in its storage. Its passphrase protects it, so choose a long one.
+- The web page handles whole files in memory. Use the command line for very large files.
+- The web page can't replace shares yet. Use the dashboard or the command line.
 - An account without password login is lost if all its passkeys are lost. There is no recovery by e-mail.
 - A passkey protects the account. Only the `.qkey` file protects the shares, so keep a backup of it.
 - Any user can put a box in another user's inbox. There is no approval step yet.
@@ -110,6 +118,17 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 - The activity log records the dashboard only, not the command line.
 - The dashboard makes a temporary unencrypted copy of the files while it seals them, and leaves opened files in `workspace/opened`.
 - Symbolic links are skipped when sealing.
+
+## Browser crypto module
+
+`quorumvault/server/static/crypto.js` is built from `web/src/core.js` and from the crypto
+core of `quorumvault/recover.html`. After a change in either (Node.js 20 or newer):
+
+```
+cd web
+npm ci
+npm run build
+```
 
 ## Test
 
