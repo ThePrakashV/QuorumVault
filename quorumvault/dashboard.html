@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuorumVault</title>
+<link rel="icon" href="data:,">
+<style nonce="__NONCE__">
+/* Painted steel cupboard and brass keys. */
+:root { color-scheme: light dark;
+  --steel: light-dark(#dfe6e4, #16211f); --panel: light-dark(#f7f9f8, #1f2d2a); --ink: light-dark(#152624, #e4ece9);
+  --soft: light-dark(#4b605c, #9db1ac); --line: light-dark(#b5c3bf, #3a4d48); --paint: light-dark(#1f5550, #2a6a63);
+  --brass: light-dark(#a87516, #e0ad4a); --bad: light-dark(#a32a20, #ff9b8d); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--steel); color: var(--ink); font: 16px/1.5 "Segoe UI", "Nirmala UI", system-ui, sans-serif; }
+h1, h2, h3, nav button, .dial text { font-family: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Nirmala UI", sans-serif; }
+h2 { font-size: 30px; line-height: 1.15; font-weight: 600; margin: 0 0 8px; } h3 { font-size: 19px; margin: 0 0 8px; }
+p { margin: 0 0 14px; max-width: 68ch; } .soft { color: var(--soft); } .bad { color: var(--bad); }
+header { background: var(--paint); color: #f2f7f5; padding: 14px max(24px, calc((100vw - 1080px) / 2 + 24px)) 0; }
+h1 { font-size: 20px; margin: 0 0 10px; font-weight: 600; }
+nav { display: flex; gap: 4px; margin-left: -16px; overflow-x: auto; }
+nav button { background: none; color: inherit; border: 0; border-radius: 6px 6px 0 0; padding: 10px 16px; font-size: 16px; white-space: nowrap; min-height: 44px; }
+nav button[aria-current] { background: var(--steel); color: var(--ink); }
+main { max-width: 1080px; margin: auto; padding: 32px 24px 80px; }
+#message:empty { display: none; }
+#message { border-left: 5px solid var(--paint); background: var(--panel); padding: 10px 14px; margin-bottom: 20px; overflow-wrap: anywhere; }
+#message.bad { border-color: var(--bad); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 40px; align-items: start; }
+.side { position: sticky; top: 24px; }
+.dial { display: block; width: 100%; max-width: 300px; margin: 0 auto 12px; }
+.dial .track { fill: none; stroke: var(--paint); stroke-width: 16; }
+.dial .pin { fill: var(--steel); stroke: var(--line); stroke-width: 3; transition: transform .25s, fill .25s; }
+.dial .pin.in { fill: var(--brass); stroke: var(--brass); }
+.dial text { fill: var(--ink); text-anchor: middle; } .dial .big { font-size: 52px; font-weight: 600; } .dial .small { font-size: 14px; }
+.vault { background: var(--panel); border-top: 5px solid var(--paint); padding: 18px 20px; margin-bottom: 18px; overflow-wrap: anywhere; }
+fieldset { border: 0; border-top: 1px solid var(--line); margin: 0 0 8px; padding: 16px 0 8px; min-width: 0; } legend { padding: 0 10px 0 0; font-weight: 600; }
+label { display: block; font-weight: 600; font-size: 15px; margin-bottom: 12px; }
+input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-weight: 400; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 9px 10px; min-height: 44px; }
+textarea { font-family: Consolas, ui-monospace, monospace; font-size: 14px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+.person { border-left: 3px solid var(--brass); padding-left: 12px; margin-bottom: 12px; }
+.row + div { margin-top: 20px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; } .row > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.line { margin-top: 0 !important; border-top: 1px solid var(--line); padding: 8px 0; }
+button { font: inherit; font-weight: 600; min-height: 44px; padding: 8px 18px; border-radius: 4px; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+button.main { background: var(--paint); border-color: var(--paint); color: #fff; } button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
+.mono { font-family: Consolas, ui-monospace, monospace; font-size: 14px; overflow-wrap: anywhere; }
+.table { overflow-x: auto; } table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 8px 12px 8px 0; border-top: 1px solid var(--line); vertical-align: top; } th { white-space: nowrap; }
+@media (max-width: 800px) { .split { grid-template-columns: minmax(0, 1fr); gap: 20px; } .side { position: static; order: -1; } .dial { max-width: 220px; } main { padding: 24px 16px 60px; } }
+@media (prefers-reduced-motion: reduce) { .dial .pin { transition: none; } }
+</style>
+</head>
+<body>
+<header><h1>QuorumVault</h1><nav id="nav"></nav></header>
+<main><div id="message" role="status"></div><div id="view"></div></main>
+<script nonce="__NONCE__">
+"use strict";
+if (location.hash.length > 1) { sessionStorage.setItem("token", location.hash.slice(1)); history.replaceState(null, "", "/"); }
+const TOKEN = sessionStorage.getItem("token") || "";
+const $ = id => document.getElementById(id);
+
+// ---- small helpers ----
+function h(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, x] of Object.entries(props)) k in e ? e[k] = x : e.setAttribute(k, x);
+  e.append(...children.flat().filter(c => c != null));
+  return e;
+}
+const field = (text, input) => h("label", {}, text, input);
+const say = (text, bad) => { $("message").textContent = text; $("message").className = bad ? "bad" : ""; if (text) $("message").scrollIntoView({ block: "nearest" }); };
+async function api(path, body, method) {
+  const options = { method: method || (body ? "POST" : "GET"), headers: { "X-Token": TOKEN } };
+  if (body instanceof FormData) options.body = body;
+  else if (body) { options.body = JSON.stringify(body); options.headers["Content-Type"] = "application/json"; }
+  let r;
+  try { r = await fetch("/api/" + path, options); } catch { throw new Error("The dashboard has stopped. Run the serve command again."); }
+  if (!r.ok) {
+    const { detail } = await r.json().catch(() => ({}));
+    throw new Error(typeof detail === "string" ? detail : detail ? `${detail[0].loc.at(-1)}: ${detail[0].msg}` : `Error ${r.status}`);
+  }
+  return r;
+}
+const get = async (...a) => (await api(...a)).json();
+const form = parts => { const f = new FormData(); for (const [k, x] of parts) f.append(k, x); return f; };
+function save(data, name) {
+  const url = URL.createObjectURL(new Blob([data]));
+  h("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+// A button that shows errors and can't be pressed twice while it works.
+function act(text, run, cls = "") {
+  const b = h("button", { type: "button", className: cls }, text);
+  b.onclick = async () => {
+    b.disabled = true; say("");
+    try { await run(b); } catch (e) { say(e.message, true); } finally { b.disabled = false; }
+  };
+  return b;
+}
+
+// ---- the rule: sentence, warnings, dial ----
+const people = n => `${n} ${n === 1 ? "person" : "people"}`;
+function missing(policy, present) { // the fewest people still needed
+  return policy.groups.map((g, i) => Math.max(0, g.threshold - g.members.filter((_, m) => present.has(`${i + 1}.${m + 1}`)).length))
+    .sort((a, b) => a - b).slice(0, policy.need).reduce((a, b) => a + b, 0);
+}
+function warnings(policy) {
+  const out = [], noSpare = policy.groups.filter(g => g.threshold === g.members.length);
+  if (missing(policy, new Set()) === 1) out.push("One person alone can open this vault.");
+  if (policy.groups.length - noSpare.length < policy.need) out.push(`No spare share in ${noSpare.map(g => g.name || "a group").join(", ")}. One lost share can lock the files forever.`);
+  return out;
+}
+function dial(policy, present = new Set()) {
+  const s = (tag, attrs, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+  const left = missing(policy, present), svg = s("svg", { viewBox: "0 0 300 300", class: "dial", role: "img", "aria-label": left ? `${people(left)} needed` : "Enough shares" });
+  const at = (a, r) => [150 + r * Math.sin(a), 150 - r * Math.cos(a)], total = policy.groups.length, gap = total > 1 ? .16 : .001;
+  policy.groups.forEach((g, i) => {
+    const from = i / total * 2 * Math.PI + gap / 2, to = (i + 1) / total * 2 * Math.PI - gap / 2;
+    svg.append(s("path", { class: "track", d: `M${at(from, 128)} A128 128 0 ${to - from > Math.PI ? 1 : 0} 1 ${at(to, 128)}` }));
+    g.members.forEach((m, j) => {
+      const a = from + (j + .5) / g.members.length * (to - from), inside = present.has(`${i + 1}.${j + 1}`);
+      const [x, y] = at(a, inside ? 100 : 128);
+      const pin = s("circle", { class: inside ? "pin in" : "pin", cx: x, cy: y, r: g.members.length * total > 24 ? 5 : 11 });
+      pin.append(s("title", {}, `${m.name || m} (${g.name})`));
+      svg.append(pin);
+    });
+  });
+  svg.append(s("text", { class: "big", x: 150, y: 158 }, left || "✓"), s("text", { class: "small", x: 150, y: 182 }, left ? (present.size ? "more needed" : left === 1 ? "person needed" : "people needed") : "enough shares"));
+  return svg;
+}
+const ruleText = p => [`${p.need} of ${p.groups.length} group${p.groups.length > 1 ? "s" : ""} must agree.`, ...p.groups.map(g => `${g.name || "Group"}: any ${g.threshold} of ${g.members.length}`)];
+const ruleList = p => h("div", {}, ...ruleText(p).map(t => h("div", {}, t)));
+
+// ---- rule editor, used for new vaults and for replacing shares ----
+const person = (name = "") => ({ name, passphrase: "", key: null, fingerprint: "" });
+function editor(start, onchange) {
+  const state = start, box = h("div");
+  const number = (value, max, set) => h("input", { type: "number", min: 1, max, value, oninput: e => { set(+e.target.value || 0); onchange(state); } });
+  function draw() {
+    const many = state.groups.length > 1;
+    box.replaceChildren(...state.groups.map((g, i) => h("fieldset", {}, h("legend", {}, g.name || `Group ${i + 1}`),
+      h("div", { className: "cols" },
+        field("Group name", h("input", { value: g.name, oninput: e => { g.name = e.target.value; onchange(state); } })),
+        field(`How many of these ${g.members.length} must agree`, number(g.threshold, g.members.length, x => g.threshold = x))),
+      g.members.map((m, j) => h("div", { className: "person" },
+        h("div", { className: "cols" },
+          field("Guardian", h("input", { value: m.name, oninput: e => { m.name = e.target.value; onchange(state); } })),
+          field("Passphrase (optional)", h("input", { type: "password", autocomplete: "new-password", value: m.passphrase, oninput: e => m.passphrase = e.target.value })),
+          field("Public key .qpub (optional)", h("input", { type: "file", accept: ".qpub", onchange: async e => {
+            try {
+              m.key = null; m.fingerprint = "";
+              if (e.target.files[0]) { const text = await e.target.files[0].text(); m.fingerprint = (await get("fingerprint", { public_key: text })).fingerprint; m.key = text; }
+            } catch (x) { say(x.message, true); }
+            draw();
+          } }))),
+        m.key ? h("p", {}, "Read this to the guardian on a call. It must match on their side: ", h("span", { className: "mono" }, m.fingerprint)) : null,
+        g.members.length > 1 ? h("button", { type: "button", onclick: () => { g.members.splice(j, 1); g.threshold = Math.min(g.threshold, g.members.length); draw(); } }, `Remove ${m.name || "guardian"}`) : null)),
+      h("div", { className: "row" },
+        h("button", { type: "button", onclick: () => { g.members.push(person()); draw(); } }, "Add guardian"),
+        many ? h("button", { type: "button", onclick: () => { state.groups.splice(i, 1); state.need = Math.min(state.need, state.groups.length); draw(); } }, "Remove group") : null))),
+      h("div", { className: "row line" }, h("button", { type: "button", onclick: () => { state.groups.push({ name: "", threshold: 1, members: [person()] }); state.need++; draw(); } }, "Add another group")),
+      many ? field(`How many of these ${state.groups.length} groups must agree`, number(state.need, state.groups.length, x => state.need = x)) : "");
+    onchange(state);
+  }
+  draw();
+  return box;
+}
+const payload = p => ({ need: p.need, groups: p.groups.map(g => ({ name: g.name, threshold: g.threshold, members: g.members.map(m => ({ name: m.name, passphrase: m.passphrase || null, public_key: m.key })) })) });
+function preview(side) {
+  return p => side.replaceChildren(dial(p), ruleList(p), ...warnings(p).map(w => h("p", { className: "bad" }, w)));
+}
+
+// ---- bundles waiting to be handed out ----
+function bundles(v, redraw) {
+  if (!v.bundles || !v.bundles.length) return null;
+  const done = new Set(), list = h("div");
+  const remove = act("Delete these copies", async () => {
+    if (!confirm("Have you checked that every downloaded file is safe with its guardian? Without them the vault can't be opened.")) return;
+    await api(`bundles/${encodeURIComponent(v.name)}`, null, "DELETE");
+    say("Copies deleted from this computer's workspace. Delete them from Downloads too."); redraw();
+  });
+  const draw = () => {
+    list.replaceChildren(...v.bundles.map(f => h("div", { className: "row line" }, h("span", {}, f),
+      act(done.has(f) ? "Download again" : "Download", async () => { save(await (await api(`bundles/${encodeURIComponent(v.name)}/${encodeURIComponent(f)}`)).blob(), f); done.add(f); draw(); }))));
+    remove.hidden = done.size < v.bundles.length;
+  };
+  draw();
+  return h("div", {}, h("h3", {}, "Give each guardian only their own file"),
+    h("p", { className: "soft" }, "All shares are together on this computer until you download them and delete these copies. A .qbox can go by e-mail. Hand over a .zip in person."), list, remove);
+}
+
+// ---- views ----
+const VIEWS = {
+  Vaults: async root => {
+    const all = await get("vaults");
+    if (!all.length) return root.append(h("h2", {}, "No vaults yet"), h("p", {}, "Choose files and the people who can open them together."), act("Make a vault", () => show("New vault"), "main"));
+    root.append(h("h2", {}, "Your vaults"));
+    for (const v of all) {
+      if (v.error) { root.append(h("div", { className: "vault" }, h("h3", {}, v.name), h("p", { className: "bad" }, v.error))); continue; }
+      root.append(h("div", { className: "vault" }, h("h3", {}, v.name), ruleList(v.policy),
+        h("p", { className: "soft" }, `Made ${new Date(v.created).toLocaleDateString()}, share set ${v.epoch}, ${v.size < 1e6 ? Math.ceil(v.size / 1e3) + " KB" : (v.size / 1e6).toFixed(1) + " MB"}`),
+        h("div", { className: "row" }, act("Open", () => show("Open", v.name), "main"), act("Replace shares", () => show("Replace shares", v.name))), bundles(v, () => show("Vaults", null, true))));
+    }
+  },
+  "New vault": async root => {
+    const side = h("div", { className: "side" }), policy = { need: 1, groups: [{ name: "Family", threshold: 2, members: [person("Amma"), person("Appa"), person("Anna")] }] };
+    const name = h("input", { placeholder: "family-papers" }), files = h("input", { type: "file", multiple: true });
+    root.append(h("div", { className: "split" }, h("div", {}, h("h2", {}, "Make a vault"), h("p", { className: "soft" }, "Choose the files, then the people who must agree before anyone can read them."),
+      field("Vault name", name), field("Files", files), editor(policy, preview(side)),
+      act("Seal files", async () => {
+        if (!files.files.length) throw new Error("Choose at least one file.");
+        await api("seal", form([["name", name.value], ["policy", JSON.stringify(payload(policy))], ...[...files.files].map(f => ["files", f])]));
+        await show("Vaults"); say("Sealed. Download the guardian files now. Your original files are still where they were.");
+      }, "main")), side));
+  },
+  Open: (root, name) => unlock(root, name, false),
+  "Replace shares": (root, name) => unlock(root, name, true),
+  "Guardian keys": async root => {
+    const name = h("input"), phrase = h("input", { type: "password", autocomplete: "new-password" }), result = h("div");
+    const box = h("input", { type: "file", accept: ".qbox" }), key = h("input", { type: "file", accept: ".qkey" }), pass = h("input", { type: "password", autocomplete: "off" });
+    root.append(h("h2", {}, "Guardian keys"), h("p", { className: "soft" }, "A guardian does this on their own computer. With a key pair, the owner can send a share by e-mail and only that guardian can read it."),
+      h("fieldset", {}, h("legend", {}, "Make a key pair"), h("div", { className: "cols" }, field("Your name", name), field("Passphrase, at least 8 characters", phrase)),
+        act("Make keys", async () => {
+          const k = await get("identity", { name: name.value, passphrase: phrase.value });
+          result.replaceChildren(h("p", {}, "Fingerprint: ", h("span", { className: "mono" }, k.fingerprint)),
+            h("div", { className: "row" }, act("Download private key", () => save(k.private, k.name + ".qkey"), "main"), act("Download public key", () => save(k.public, k.name + ".qpub"))),
+            h("p", { className: "soft" }, "Keep the .qkey file yourself. Send the .qpub file to the vault owner, and compare the fingerprint on a call."));
+        }, "main"), result),
+      h("fieldset", {}, h("legend", {}, "Unbox a share that you received"), h("div", { className: "cols" }, field("Box (.qbox)", box), field("Your private key (.qkey)", key), field("Its passphrase", pass)),
+        act("Unbox", async () => {
+          if (!box.files[0] || !key.files[0]) throw new Error("Choose the .qbox file and your .qkey file.");
+          save(await (await api("unbox", form([["box", box.files[0]], ["key", key.files[0]], ["passphrase", pass.value]]))).blob(), box.files[0].name.replace(/\.qbox$/, "") + ".zip");
+          say("Unboxed. Your share is in the .zip that was downloaded.");
+        }, "main")));
+  },
+  Activity: async root => {
+    const { entries, problem } = await get("activity");
+    root.append(h("h2", {}, "Activity"));
+    if (problem) return root.append(h("p", { className: "bad" }, problem + " Don't trust this log. Keep a copy of workspace/activity.jsonl, then move it away to start a new one."));
+    if (!entries.length) return root.append(h("p", {}, "Nothing has happened yet."));
+    root.append(h("p", {}, "The chain is unbroken. Note the latest hash somewhere else, so that you can prove later that nothing was removed: ", h("span", { className: "mono" }, entries.at(-1).hash)),
+      h("div", { className: "table" }, h("table", {}, h("tr", {}, ...["When", "What", "Details"].map(t => h("th", {}, t))),
+        ...entries.toReversed().map(e => h("tr", {}, h("td", {}, new Date(e.time).toLocaleString()), h("td", {}, e.event), h("td", {}, Object.entries(e.details).map(([k, x]) => h("div", {}, `${k.replace("_", " ")}: ${x}`))))))));
+  },
+};
+
+async function unlock(root, name, replacing) {
+  const all = (await get("vaults")).filter(v => !v.error);
+  if (!all.length) return VIEWS.Vaults(root);
+  const v = all.find(x => x.name === name) || all[0], shares = [], side = h("div", { className: "side" }), added = h("div"), verb = replacing ? "Replace shares" : "Open vault";
+  const code = h("textarea", { rows: 4, placeholder: "QVS1-...", spellcheck: false }), files = h("input", { type: "file", multiple: true, accept: ".txt,.zip" });
+  const policy = { need: v.policy.need, groups: v.policy.groups.map(g => ({ name: g.name, threshold: g.threshold, members: g.members.map(person) })) };
+  const go = act(verb, async () => {
+    const body = { vault: v.name, shares: shares.map(s => ({ code: s.code, passphrase: s.passphrase || null })) };
+    if (replacing) {
+      await api("refresh", { ...body, policy: payload(policy) });
+      await show("Vaults"); say(`Shares replaced. Hand out the new files, then delete old copies of ${v.name}: old shares still open those.`);
+    } else {
+      const r = await get("open", body);
+      say(`Opened ${r.files.length} file(s) in ${r.folder}`);
+    }
+  }, "main");
+  const draw = () => {
+    const present = new Set(shares.map(s => `${s.group}.${s.member}`));
+    side.replaceChildren(dial(v.policy, present), ruleList(v.policy));
+    go.hidden = missing(v.policy, present) > 0;
+    added.replaceChildren(...shares.map((s, i) => h("div", { className: "row line" }, h("span", {}, s.who),
+      s.protected ? h("input", { type: "password", placeholder: "Passphrase", "aria-label": `Passphrase of ${s.who}`, value: s.passphrase || "", oninput: e => s.passphrase = e.target.value }) : null,
+      h("button", { type: "button", onclick: () => { shares.splice(i, 1); draw(); } }, "Remove"))));
+  };
+  const add = async part => {
+    const s = await get("share", form([["vault", v.name], part]));
+    if (shares.some(o => o.code === s.code)) throw new Error(`The share of ${s.who} is already added.`);
+    shares.push(s); draw();
+  };
+  files.onchange = async () => { say(""); try { for (const f of files.files) await add(["file", f]); } catch (e) { say(e.message, true); } files.value = ""; };
+  root.append(h("div", { className: "split" }, h("div", {}, h("h2", {}, replacing ? "Replace the shares" : "Open together"),
+    h("p", { className: "soft" }, replacing ? "Use this when a share is lost or a guardian changes. Enough current guardians must agree first." : "Add shares until enough guardians agree."),
+    field("Vault", h("select", { onchange: e => show(replacing ? "Replace shares" : "Open", e.target.value) }, all.map(x => h("option", { value: x.name, selected: x === v }, x.name)))),
+    added, field("Share files (README.txt or .zip)", files), field("Or paste a share code", code),
+    act("Add share", async () => { await add(["code", code.value]); code.value = ""; }),
+    replacing ? h("div", {}, h("h3", {}, "New guardians and rules"), editor(policy, () => {})) : null, h("p"), go), side));
+  draw();
+}
+
+let current = 0;
+async function show(name, arg, keepMessage) {
+  const turn = ++current, root = h("div");
+  if (!keepMessage) say("");
+  $("view").replaceChildren(); // nobody can act on the old view while the new one loads
+  $("nav").replaceChildren(...Object.keys(VIEWS).map(n => h("button", { type: "button", onclick: () => show(n), ...(n === name ? { "aria-current": "page" } : {}) }, n)));
+  try { await VIEWS[name](root, arg); } catch (e) { say(e.message, true); }
+  if (turn === current) $("view").replaceChildren(root);
+}
+show("Vaults");
+</script>
+</body>
+</html>

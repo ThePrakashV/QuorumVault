@@ -1,0 +1,121 @@
+# QuorumVault
+
+Files locked by a group of people you trust. No single guardian can open the
+vault; when enough of them agree, any browser can open it, even without internet.
+The idea comes from [eljojo/rememory](https://github.com/eljojo/rememory). This is
+a separate implementation with its own file format.
+
+**Status: a learning project. No security expert has audited it. Don't make it the
+only copy of anything important.**
+
+## Dashboard
+
+```
+pip install -r requirements.txt
+python -m quorumvault serve
+```
+
+It opens `http://127.0.0.1:8765` in your browser: make a vault, hand out shares,
+open it together, replace shares, make guardian keys and see the activity log.
+Everything stays in the `workspace` folder. Stop it with Ctrl+C.
+
+## Command line
+
+```
+pip install -r requirements.txt
+python -m quorumvault seal family.qvault docs -g "Family:2:Amma,Appa,Anna" -g "Friends:2:Ravi,Priya,Karthik" --need 2
+python -m quorumvault info family.qvault
+python -m quorumvault check family.qvault -s bundles\1-1_Family_Amma.zip
+python -m quorumvault open family.qvault -s SHARE1 -s SHARE2 -s SHARE3 -s SHARE4 -o recovered
+python -m quorumvault refresh family.qvault family2.qvault -s SHARE1 -s SHARE2 -s SHARE3 -s SHARE4 -o bundles2
+```
+
+A share is a `QVS1-...` code, a `README.txt` or a guardian `.zip`. Add `--protect`
+to `seal` or `refresh` to put a passphrase on each share.
+
+## Server for several people
+
+```
+python -m quorumvault server
+```
+
+This uses SQLite and `server-data`. For PostgreSQL, copy `.env.example` to `.env`,
+fill in the password and run `docker compose up -d --build`. The API page is
+`http://localhost:8000/docs`.
+
+Open `http://localhost:8000` to make an account and add a passkey (Windows Hello,
+fingerprint, phone or security key). Set `QUORUMVAULT_ORIGIN` if people use another
+address, for example `https://vault.example.com`. Passkeys belong to that address.
+
+The server gets only the encrypted vault and `.qbox` files. All encryption happens
+in the client:
+
+```
+python -m quorumvault remote login http://localhost:8000          (browser and passkey)
+python -m quorumvault remote login http://localhost:8000 ravi     (password)
+python -m quorumvault remote publish-key ravi.qpub
+python -m quorumvault remote get-key ravi
+python -m quorumvault remote push a.qvault -b bundles/1-1_Team_Ravi.qbox=ravi
+python -m quorumvault remote inbox
+python -m quorumvault remote pull BOX_ID -o mine.qbox
+```
+
+### Sending a share safely
+
+```
+python -m quorumvault keygen Ravi                        (Ravi, on his computer)
+python -m quorumvault fingerprint Ravi.qpub              (both; compare on a call)
+python -m quorumvault seal a.qvault docs -g "Team:2:Ravi,Meena,Priya" -k "Team/Ravi=Ravi.qpub"
+python -m quorumvault unbox 1-1_Team_Ravi.qbox Ravi.qkey (Ravi)
+python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
+```
+
+## Design
+
+| Layer | Choice | Why |
+|---|---|---|
+| Files | tar.gz in 1 MiB AES-256-GCM chunks (STREAM) | Large files, little RAM; reordering and truncation are detected |
+| File key | Random DEK, wrapped by a KEK | Shares can be replaced without re-encrypting the files |
+| Master secret | Two-level Shamir over GF(2^8) | Rules such as "2 of family AND 2 of friends" |
+| Shares | Ed25519 signature and SHA-256 checksum | Names the bad share, and tells a typo from a forgery |
+| Passphrase | scrypt N=2^17, r=8, p=1 | Slows down guessing; also runs in the offline page |
+| Sending a share | HPKE with ML-KEM-768 + X25519, AES-256-GCM | An attacker must break both the post-quantum and the classic part |
+| Private key file | scrypt and AES-256-GCM | Useless without its passphrase |
+| Activity log | SHA-256 hash chain | A changed, removed or moved entry is detected |
+| Dashboard | 127.0.0.1 only, random token, Host check, strict CSP | Other computers and web sites can't use it |
+| Accounts | Argon2id (64 MiB, 3 passes), hashed session tokens, login limits | A stolen database gives neither passwords nor sessions |
+| Login | Passkeys (WebAuthn) with user verification; password login can be turned off | A false copy of the site can't use them |
+| Command line login | One-time code that is approved in the browser | The command line never sees the passkey |
+| Web session | HttpOnly, SameSite=Strict cookie plus a header of our own | Other sites and page scripts can't use it |
+| Server | PostgreSQL or SQLite, SQLAlchemy, Alembic | Stores ciphertext only; other people's items give 404 |
+| Recovery page | WebCrypto, with a CSP that blocks all network access | Nothing leaves the device |
+
+## Limits
+
+- Guardian names, group names and the rules are readable by anyone who has the vault file.
+- `refresh` can't disable old copies: old shares still open an old copy of the vault.
+- Enough guardians together can open the vault at any time. The rules can't stop that.
+- Lose too many shares and the files are gone. There is no back door.
+- A malicious browser, extension or computer can see the files during recovery.
+- Python can't reliably erase secrets from memory, and is not strictly constant-time.
+- The recovery page loads the whole vault into memory. Use the command line for very large vaults.
+- A `.qbox` hides its content but does not prove who sent it. Compare key fingerprints on a call.
+- Someone who can write to the activity log can rebuild the whole chain. Note the latest hash elsewhere.
+- The server sees usernames, vault names, guardian names, rules, sizes and times.
+- A hacked server could hand out a false public key. Compare fingerprints. `get-key` warns when a saved key changes.
+- An account without password login is lost if all its passkeys are lost. There is no recovery by e-mail.
+- A passkey protects the account. Only the `.qkey` file protects the shares, so keep a backup of it.
+- Any user can put a box in another user's inbox. There is no approval step yet.
+- The login limit works per address. Behind a proxy, all users share the proxy's address unless uvicorn is told to trust it.
+- The activity log records the dashboard only, not the command line.
+- The dashboard makes a temporary unencrypted copy of the files while it seals them, and leaves opened files in `workspace/opened`.
+- Symbolic links are skipped when sealing.
+
+## Test
+
+```
+python -m pytest -q
+```
+
+To run the server tests on PostgreSQL, set `TEST_DATABASE_URL` to an **empty** test
+database. The tests delete its tables.

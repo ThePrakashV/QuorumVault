@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+*.qvault
+*.qkey
+*.qpub
+*.qbox
+*.zip
+/docs/
+bundles*/
+recovered*/
+workspace/
+server-data/
+PHASE_*.md

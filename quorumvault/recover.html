@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>QuorumVault recovery</title>
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#f4f6f5, #131917); --card: light-dark(#fff, #1c2421);
+  --ink: light-dark(#17211d, #e6ece9); --soft: light-dark(#55635d, #9fafa8); --line: light-dark(#d3dbd7, #35423c);
+  --go: light-dark(#0b6b4b, #5fd0a4); --go-ink: light-dark(#fff, #0c1a14); --bad: light-dark(#a92b1d, #ff9a8c); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 system-ui, "Noto Sans Tamil", sans-serif; }
+main { max-width: 680px; margin: auto; padding: 32px 16px 64px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; }
+h2 { font-size: 19px; margin: 0 0 10px; }
+p { margin: 0 0 12px; } .soft { color: var(--soft); } .bad { color: var(--bad); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-top: 16px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.row.done { color: var(--go); }
+label { display: block; font-weight: 600; margin: 12px 0 4px; }
+textarea, input { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+textarea { font-family: ui-monospace, Consolas, monospace; font-size: 14px; }
+button { font: inherit; font-weight: 600; min-height: 44px; padding: 8px 18px; border: 0; border-radius: 6px; background: var(--go); color: var(--go-ink); cursor: pointer; margin-top: 12px; }
+.row button { margin: 0; flex: none; } button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Open the vault together</h1>
+  <p class="soft">Everything happens on this device. No internet is needed.<br><span lang="ta">எல்லாம் இந்த சாதனத்திலேயே நடக்கும். இணையம் தேவையில்லை.</span></p>
+  <p id="message" role="status"></p>
+
+  <section id="vaultBox">
+    <h2>Choose the vault file <span class="soft" lang="ta">/ பெட்டக கோப்பு</span></h2>
+    <label for="vaultFile">vault.qvault</label>
+    <input id="vaultFile" type="file">
+  </section>
+
+  <section id="shareBox" hidden>
+    <h2>Add shares <span class="soft" lang="ta">/ பங்குகளைச் சேர்க்கவும்</span></h2>
+    <p id="rule"></p>
+    <div id="groups"></div>
+    <label for="code">Another guardian's share code</label>
+    <textarea id="code" rows="4" spellcheck="false" autocomplete="off" placeholder="QVS1-..."></textarea>
+    <button id="add">Add share</button>
+    <label for="shareFiles">Or choose their README.txt files</label>
+    <input id="shareFiles" type="file" accept=".txt" multiple>
+    <div id="phrases"></div>
+    <button id="open" disabled>Open the vault</button>
+  </section>
+
+  <section id="fileBox" hidden>
+    <h2>Your files <span class="soft" lang="ta">/ உங்கள் கோப்புகள்</span></h2>
+    <div id="files"></div>
+  </section>
+</main>
+<script>
+"use strict";
+const DATA = /*QUORUMVAULT_DATA*/null;
+
+// ---- crypto core (tests/browser_core.mjs runs this part in Node) ----
+const TAG = 16, utf8 = new TextEncoder();
+const S = globalThis.crypto && crypto.subtle;
+const fail = m => { throw new Error(m); };
+const hex = b => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+const unhex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
+const join = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+};
+
+function mul(a, b) {
+  let r = 0;
+  for (let i = 0; i < 8; i++) { r ^= -(b & 1) & a; a = ((a << 1) ^ (-(a >> 7) & 0x11b)) & 255; b >>= 1; }
+  return r;
+}
+function inv(a) { let r = 1; for (let i = 0; i < 254; i++) r = mul(r, a); return r; }
+function combine(shares) { // Map of x -> bytes
+  const xs = [...shares.keys()], out = new Uint8Array(shares.get(xs[0]).length);
+  for (const x of xs) {
+    let w = 1;
+    for (const o of xs) if (o !== x) w = mul(w, mul(o, inv(o ^ x)));
+    shares.get(x).forEach((b, i) => { out[i] ^= mul(b, w); });
+  }
+  return out;
+}
+
+async function hkdf(key, salt, info) {
+  const k = await S.importKey("raw", key, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await S.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info: utf8.encode(info) }, k, 256));
+}
+async function gcmOpen(key, iv, data, additionalData = new Uint8Array()) {
+  const k = await S.importKey("raw", key, "AES-GCM", false, ["decrypt"]);
+  return new Uint8Array(await S.decrypt({ name: "AES-GCM", iv, additionalData }, k, data));
+}
+
+// scrypt (RFC 7914) with p = 1. WebCrypto has only its PBKDF2 part.
+async function scrypt(pass, salt, N, r) {
+  const k = await S.importKey("raw", pass, "PBKDF2", false, ["deriveBits"]);
+  const pbkdf = async (s, len) => new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: s, iterations: 1 }, k, len * 8));
+  const words = 32 * r, bytes = await pbkdf(salt, 128 * r), view = new DataView(bytes.buffer);
+  let X = new Uint32Array(words), Y = new Uint32Array(words);
+  for (let i = 0; i < words; i++) X[i] = view.getUint32(i * 4, true);
+  const V = new Uint32Array(N * words), B = new Uint32Array(16), x = new Uint32Array(16);
+  const step = (a, b, c, s) => { const t = x[b] + x[c] | 0; x[a] ^= t << s | t >>> (32 - s); };
+  const quarter = (a, b, c, d) => { step(b, a, d, 7); step(c, b, a, 9); step(d, c, b, 13); step(a, d, c, 18); };
+  const mix = () => {
+    B.set(X.subarray(words - 16));
+    for (let i = 0; i < 2 * r; i++) {
+      for (let j = 0; j < 16; j++) B[j] ^= X[i * 16 + j];
+      x.set(B);
+      for (let n = 0; n < 4; n++) {
+        quarter(0, 4, 8, 12); quarter(5, 9, 13, 1); quarter(10, 14, 2, 6); quarter(15, 3, 7, 11);
+        quarter(0, 1, 2, 3); quarter(5, 6, 7, 4); quarter(10, 11, 8, 9); quarter(15, 12, 13, 14);
+      }
+      for (let j = 0; j < 16; j++) B[j] += x[j];
+      Y.set(B, ((i >> 1) + (i & 1) * r) * 16);
+    }
+    [X, Y] = [Y, X];
+  };
+  for (let i = 0; i < N; i++) { V.set(X, i * words); mix(); }
+  for (let i = 0; i < N; i++) {
+    const at = (X[words - 16] & (N - 1)) * words;
+    for (let j = 0; j < words; j++) X[j] ^= V[at + j];
+    mix();
+  }
+  for (let i = 0; i < words; i++) view.setUint32(i * 4, X[i], true);
+  return pbkdf(bytes, 32);
+}
+
+function parseVault(b) {
+  if (new TextDecoder().decode(b.subarray(0, 6)) !== "QVLT1\n") fail("This is not a QuorumVault file.");
+  const end = 10 + new DataView(b.buffer, b.byteOffset).getUint32(6);
+  if (end + 60 > b.length) fail("The vault file is damaged.");
+  return { ...JSON.parse(new TextDecoder().decode(b.subarray(10, end))),
+    raw: b.subarray(0, end), nonce: b.subarray(end, end + 12), wrapped: b.subarray(end + 12, end + 60), payload: b.subarray(end + 60) };
+}
+
+function findCode(text) {
+  text = text.split("YOUR SHARE CODE").pop();
+  const m = text.match(/QVS1-[A-Z2-7\s-]+/i);
+  return m ? m[0].split(/\r?\n\s*\r?\n/)[0] : fail("No share code was found.");
+}
+async function parseShare(code) {
+  const text = code.replace(/[\s-]/g, "").toUpperCase().slice(4), all = [];
+  let bits = 0, n = 0;
+  for (const c of text) {
+    const i = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);
+    if (i < 0) fail("The share code has a wrong character.");
+    bits = (bits << 5 | i) & 0xfff; n += 5;
+    if (n >= 8) { n -= 8; all.push(bits >> n & 255); }
+  }
+  const b = Uint8Array.from(all), raw = b.subarray(0, -4);
+  const sum = new Uint8Array(await S.digest("SHA-256", raw));
+  if (b.length < 114 || hex(sum.subarray(0, 4)) !== hex(b.subarray(-4))) fail("The share code has a typing mistake.");
+  const s = { head: raw.subarray(0, 14), data: raw.subarray(14, -64), sig: raw.subarray(-64), body: raw.subarray(0, -64),
+    id: hex(raw.subarray(1, 9)), epoch: raw[9] << 8 | raw[10], group: raw[11], member: raw[12], locked: raw[13] === 1 };
+  if (raw[0] !== 1 || raw[13] > 1 || s.data.length !== (s.locked ? 76 : 32)) fail("Unsupported share version.");
+  return s;
+}
+async function checkShare(v, s) { // returns false when this browser has no Ed25519
+  if (s.id !== v.id) fail("This share belongs to a different vault.");
+  if (s.epoch !== v.epoch) fail(`This share is from epoch ${s.epoch}, but the vault is at epoch ${v.epoch}.`);
+  let key;
+  try { key = await S.importKey("raw", unhex(v.public_key), "Ed25519", false, ["verify"]); } catch { return false; }
+  if (!await S.verify("Ed25519", key, s.sig, join(utf8.encode("quorumvault/share/v1\0"), s.body))) fail("This share is forged or was modified.");
+  return true;
+}
+async function reveal(s, pass) {
+  if (!s.locked) return s.data;
+  const key = await scrypt(utf8.encode(pass.normalize("NFKC")), s.data.subarray(0, 16), 2 ** 17, 8);
+  try { return await gcmOpen(key, s.data.subarray(16, 28), s.data.subarray(28), s.head); }
+  catch { fail("A passphrase is wrong."); }
+}
+// The shares that will be used, as a list per group, or null if too few.
+function choose(v, shares) {
+  const ready = [];
+  v.groups.forEach((g, i) => {
+    const have = shares.filter(s => s.group === i + 1);
+    if (have.length >= g.threshold && ready.length < v.need) ready.push(have.slice(0, g.threshold));
+  });
+  return ready.length === v.need ? ready : null;
+}
+async function decryptVault(v, chosen, passOf) {
+  const groups = new Map();
+  for (const list of chosen) {
+    const parts = new Map();
+    for (const s of list) parts.set(s.member, await reveal(s, passOf(s)));
+    groups.set(list[0].group, combine(parts));
+  }
+  const id = unhex(v.id), kek = await hkdf(combine(groups), id, "quorumvault/kek/v1");
+  let dek;
+  try { dek = await gcmOpen(kek, v.nonce, v.wrapped, v.raw); } catch { fail("The vault was modified, or a share is wrong."); }
+  const key = await hkdf(dek, id, "quorumvault/payload/v1"), size = v.chunk + TAG, out = [];
+  for (let i = 0, at = 0; i === 0 || at < v.payload.length; i++, at += size) {
+    const iv = new Uint8Array(12);
+    new DataView(iv.buffer).setUint32(7, i);
+    iv[11] = at + size >= v.payload.length ? 1 : 0;
+    try { out.push(await gcmOpen(key, iv, v.payload.subarray(at, at + size))); } catch { fail("The vault data is damaged or was cut short."); }
+  }
+  const tar = new Blob(out).stream().pipeThrough(new DecompressionStream("gzip"));
+  return untar(new Uint8Array(await new Response(tar).arrayBuffer()));
+}
+function untar(b) {
+  const files = [], text = (at, n) => new TextDecoder().decode(b.subarray(at, at + n)).split("\0")[0];
+  let pax = {};
+  for (let at = 0; at + 512 <= b.length && b[at];) {
+    const size = pax.size ? +pax.size : parseInt(text(at + 124, 12), 8) || 0, type = String.fromCharCode(b[at + 156]);
+    const body = b.subarray(at + 512, at + 512 + size), prefix = text(at + 345, 155);
+    if (type === "x") {
+      pax = {};
+      for (let p = 0; p < body.length;) { // records look like "27 path=folder/file.txt\n"
+        const space = body.indexOf(32, p), len = +new TextDecoder().decode(body.subarray(p, space));
+        const rec = new TextDecoder().decode(body.subarray(space + 1, p + len - 1)), eq = rec.indexOf("=");
+        pax[rec.slice(0, eq)] = rec.slice(eq + 1);
+        p += len;
+      }
+    } else {
+      if (type === "0") files.push({ name: pax.path || (prefix ? prefix + "/" : "") + text(at, 100), body });
+      pax = {};
+    }
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+// ---- end of crypto core ----
+
+const $ = id => document.getElementById(id);
+let vault = null, unchecked = false;
+const shares = [];
+const say = (text, bad) => { $("message").textContent = text; $("message").className = bad ? "bad" : ""; };
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+const nameOf = s => { const g = vault.groups[s.group - 1]; return g && g.members[s.member - 1] ? `${g.members[s.member - 1]} (${g.name})` : "Unknown guardian"; };
+const guard = f => async (...a) => { try { await f(...a); } catch (e) { say(e.message, true); } };
+
+function draw() {
+  $("vaultBox").hidden = true; $("shareBox").hidden = false;
+  $("rule").textContent = `${vault.need} of ${vault.groups.length} group(s) must agree.`;
+  $("groups").replaceChildren(...vault.groups.map((g, i) => {
+    const have = shares.filter(s => s.group === i + 1), done = have.length >= g.threshold;
+    const row = el("div", "", done ? "row done" : "row"), names = have.map(s => g.members[s.member - 1]).join(", ");
+    row.append(el("span", `${g.name}${names ? ": " + names : ""}`), el("strong", `${done ? "✓ " : ""}${have.length} of ${g.threshold}`));
+    return row;
+  }));
+  const chosen = choose(vault, shares);
+  $("open").disabled = !chosen;
+  const old = new Map([...document.querySelectorAll("#phrases input")].map(i => [i.id, i.value]));
+  $("phrases").replaceChildren(...(chosen || []).flat().filter(s => s.locked).flatMap(s => {
+    const label = el("label", `Passphrase of ${nameOf(s)}`), input = el("input", "");
+    input.type = "password"; input.id = label.htmlFor = `p${s.group}-${s.member}`; input.value = old.get(input.id) || "";
+    return [label, input];
+  }));
+}
+async function addShare(text) {
+  const s = await parseShare(findCode(text));
+  if (!await checkShare(vault, s)) unchecked = true;
+  if (shares.some(o => o.group === s.group && o.member === s.member)) fail(`${nameOf(s)} is already added.`);
+  shares.push(s);
+  draw();
+  say(`${nameOf(s)} added.${unchecked ? " This browser can't check signatures, but a wrong share still can't open the vault." : ""}`);
+}
+async function loadVault(bytes) {
+  vault = parseVault(bytes);
+  draw();
+  if (DATA) await addShare(DATA.share);
+}
+$("vaultFile").onchange = guard(async e => { say(""); await loadVault(new Uint8Array(await e.target.files[0].arrayBuffer())); });
+$("add").onclick = guard(async () => { await addShare($("code").value); $("code").value = ""; });
+$("shareFiles").onchange = guard(async e => { for (const f of [...e.target.files]) await addShare(await f.text()); e.target.value = ""; });
+$("open").onclick = guard(async () => {
+  $("open").disabled = true;
+  say("Opening… this can take a few seconds.");
+  await new Promise(r => setTimeout(r, 50));
+  try {
+    const files = await decryptVault(vault, choose(vault, shares), s => $(`p${s.group}-${s.member}`).value);
+    $("files").replaceChildren(...files.map(f => {
+      const row = el("div", "", "row"), b = el("button", "Download");
+      b.setAttribute("aria-label", `Download ${f.name}`);
+      b.onclick = () => {
+        const a = el("a", ""), url = URL.createObjectURL(new Blob([f.body]));
+        a.href = url; a.download = f.name.split("/").pop(); a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      };
+      row.append(el("span", f.name), b);
+      return row;
+    }));
+    $("fileBox").hidden = false;
+    say(`Opened. ${files.length} file(s) found.`);
+  } finally { $("open").disabled = false; }
+});
+guard(async () => {
+  if (!S) fail("This browser can't decrypt here. Use a current Chrome, Edge, Firefox or Safari.");
+  if (DATA && DATA.vault) await loadVault(Uint8Array.from(atob(DATA.vault), c => c.charCodeAt(0)));
+})();
+</script>
+</body>
+</html>
