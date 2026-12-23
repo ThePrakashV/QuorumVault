@@ -9,4 +9,3 @@ alembic>=1.13
 psycopg[binary]>=3.2
 webauthn>=2.5
 pypdf>=5
-pytest>=8

@@ -114,6 +114,17 @@ def test_wrong_passwords_are_limited(app):
     assert login("nobody", "wrong").json() == replies[0].json()  # doesn't reveal accounts
 
 
+def test_invite_code(tmp_path):
+    app = create_app(f"sqlite:///{(tmp_path / 'i.db').as_posix()}", tmp_path / "f", invite="blue-tin")
+    c = TestClient(app)
+    join = lambda name, **extra: c.post(
+        "/v1/register", json={"username": name, "password": PASSWORD, **extra}).status_code
+    assert join("ravi") == 403 and join("ravi", invite="blue-tin") == 201
+    assert [join("meena", invite="guess") for _ in range(6)] == [403] * 5 + [429]
+    assert join("meena", invite="blue-tin") == 429
+    app.state.engine.dispose()
+
+
 def test_guardian_flow_and_isolation(people, sealed, tmp_path):
     path, boxes, _ = sealed
     made = upload(people["owner"], path, boxes)

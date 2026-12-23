@@ -263,7 +263,18 @@ def cmd_ask(args) -> None:
 
 def cmd_evaluate(args) -> None:
     from .ai.evaluate import evaluate
-    evaluate(args.questions, args.embed, args.model)
+    from .ai.attack import save
+    scores = evaluate(args.questions, args.embed, args.model)
+    if args.save:
+        search = f"words and {args.embed}" if args.embed else "words only"
+        save(args.save, f"{args.questions.name}: {args.model or 'search only'}, {search}", scores)
+
+
+def cmd_attack(args) -> None:
+    from .ai.attack import attack, save
+    scores = attack(args.attacks, args.model)
+    if args.save:
+        save(args.save, f"{args.attacks.name}: {args.model}", scores)
 
 
 def cmd_server(args) -> None:
@@ -354,7 +365,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("questions", type=Path)
     c.add_argument("--model", help="chat model; without it only the search is measured")
     c.add_argument("--embed", help="embedding model; without it only words are searched")
+    c.add_argument("--save", type=Path, metavar="FILE.md", help="add the scores to this file")
     c.set_defaults(run=cmd_evaluate)
+
+    c = sub.add_parser("attack", help="measure how often a model obeys hostile documents")
+    c.add_argument("attacks", type=Path)
+    c.add_argument("--model", required=True)
+    c.add_argument("--save", type=Path, metavar="FILE.md", help="add the scores to this file")
+    c.set_defaults(run=cmd_attack)
 
     c = sub.add_parser("server", help="start the multi-user server")
     c.add_argument("--host", default="127.0.0.1")

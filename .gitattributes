@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+quorumvault/server/static/app.js linguist-generated -diff
+quorumvault/server/static/crypto.js linguist-generated -diff

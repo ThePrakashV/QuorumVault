@@ -76,8 +76,8 @@ def register(args) -> None:
     password = getpass.getpass("New password (at least 10 characters): ")
     if password != getpass.getpass("Type it again: "):
         raise VaultError("The passwords don't match.")
-    _call("POST", "/v1/register", session=server,
-          json={"username": args.username, "password": password})
+    _call("POST", "/v1/register", session=server, json={
+        "username": args.username, "password": password, "invite": args.invite})
     print(f"Registered {args.username}. Now log in.")
 
 
@@ -210,7 +210,8 @@ def add_commands(sub) -> None:
         c.set_defaults(run=run)
         return c
 
-    add("register", register, "make an account", "url", "username")
+    add("register", register, "make an account", "url", "username").add_argument(
+        "--invite", default="", help="invite code, if the server needs one")
     add("login", login, "log in; without USERNAME, through the browser with a passkey",
         "url").add_argument("username", nargs="?")
     add("logout", logout, "log out")

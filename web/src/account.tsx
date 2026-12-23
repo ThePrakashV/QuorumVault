@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type Me, type Passkey } from "./api";
+import { api, ApiError, type Me, type Passkey } from "./api";
 import { forget } from "./keys";
 import { Act, date, Input, useData, useShell } from "./ui";
 
@@ -7,8 +7,18 @@ const canUse = "PublicKeyCredential" in window && "parseCreationOptionsFromJSON"
 interface Step<T> { state: string; options: T }
 
 export function Login({ waiting, reload }: { waiting: boolean; reload: () => Promise<void> }) {
-  const { say } = useShell(), [username, setUsername] = useState(""), [password, setPassword] = useState("");
+  const { say, ask } = useShell(), [username, setUsername] = useState(""), [password, setPassword] = useState("");
   const send = (path: string) => api(path, { username: username.trim(), password });
+  const register = async () => {
+    try { await send("register"); } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 403) throw e;
+      const v = await ask("This server needs an invite code", "Make account", { label: "Invite code" });
+      if (!v) return;
+      await api("register", { username: username.trim(), password, invite: v[0]!.trim() });
+    }
+    await send("login"); await reload();
+    say("Account made. Under your name you can add a passkey, so that you don't need the password.");
+  };
   const passkey = async () => {
     const { state, options } = await api<Step<PublicKeyCredentialRequestOptionsJSON>>("passkey-login/options", {});
     const credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) }) as PublicKeyCredential;
@@ -24,7 +34,7 @@ export function Login({ waiting, reload }: { waiting: boolean; reload: () => Pro
     <Input label="Password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
     <div className="row">
       <Act run={async () => { await send("login"); await reload(); }}>Log in</Act>
-      <Act run={async () => { await send("register"); await send("login"); await reload(); say("Account made. Under your name you can add a passkey, so that you don't need the password."); }}>Make a new account</Act>
+      <Act run={register}>Make a new account</Act>
     </div>
   </>;
 }

@@ -13,6 +13,7 @@ DEK, which is why refresh() can replace every share without re-encrypting it.
 
 import json
 import os
+import re
 import secrets
 import shutil
 import tarfile
@@ -88,6 +89,20 @@ def _signer(dek: bytes, vault_id: bytes) -> Ed25519PrivateKey:
     return Ed25519PrivateKey.from_private_bytes(_hkdf(dek, vault_id, "quorumvault/sign/v1"))
 
 
+def _check_types(h: dict) -> None:
+    """The header may come from a stranger, and JSON allows any type anywhere."""
+    groups = h["groups"]
+    good = (re.fullmatch("[0-9a-f]{16}", h["id"]) and re.fullmatch("[0-9a-f]{64}", h["public_key"])
+            and type(h["epoch"]) is int and 1 <= h["epoch"] <= 65535
+            and type(h["created"]) is str and type(h["need"]) is int
+            and type(groups) is list and all(
+                type(g["name"]) is str and type(g["threshold"]) is int
+                and type(g["members"]) is list and all(type(m) is str for m in g["members"])
+                for g in groups))
+    if not good:
+        raise ValueError
+
+
 def _read_header(f) -> Header:
     try:
         if f.read(len(MAGIC)) != MAGIC:
@@ -100,6 +115,7 @@ def _read_header(f) -> Header:
         h = json.loads(body)
         if h["chunk"] != CHUNK:
             raise ValueError
+        _check_types(h)
         policy = Policy(h["need"], [Group(**g) for g in h["groups"]])
         policy.check()
         nonce, wrapped = f.read(12), f.read(48)
@@ -108,7 +124,7 @@ def _read_header(f) -> Header:
         return Header(bytes.fromhex(h["id"]), h["epoch"], h["created"],
                       bytes.fromhex(h["public_key"]), policy, MAGIC + size + body,
                       nonce, wrapped)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise VaultError("The vault header is damaged.") from None
 
 

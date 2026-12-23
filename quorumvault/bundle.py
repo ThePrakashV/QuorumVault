@@ -72,7 +72,7 @@ def read_share(data: bytes) -> Share:
                 if z.getinfo("README.txt").file_size > MAX_README:
                     raise KeyError
                 data = z.read("README.txt")
-        except (KeyError, zipfile.BadZipFile):
+        except Exception:  # zipfile and zlib report damage in many different ways
             raise VaultError("This .zip is not a guardian bundle.") from None
     text = data.decode("utf-8-sig", errors="replace").split("YOUR SHARE CODE")[-1]
     found = CODE.search(text)

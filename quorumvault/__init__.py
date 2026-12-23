@@ -1,6 +1,6 @@
 """QuorumVault: files locked by a group of people you trust."""
 
-__version__ = "0.7.0"
+__version__ = "1.0.0"
 
 
 class VaultError(Exception):

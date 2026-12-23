@@ -1,22 +1,55 @@
 # QuorumVault
 
-Files locked by a group of people you trust. No single guardian can open the
-vault; when enough of them agree, any browser can open it, even without internet.
-The idea comes from [eljojo/rememory](https://github.com/eljojo/rememory). This is
-a separate implementation with its own file format.
+[![CI](https://github.com/ThePrakashV/QuorumVault/actions/workflows/ci.yml/badge.svg)](https://github.com/ThePrakashV/QuorumVault/actions/workflows/ci.yml)
+
+Files that open only when enough people you trust agree. No guardian can open the vault
+alone, and the server that connects them can't open it at all. Once it is open, a model
+on your own computer can answer questions about the documents.
+
+- **Shared control:** two-level Shamir's Secret Sharing, for rules such as "2 of family AND 2 of friends"
+- **End-to-end encryption:** in the browser or on the command line, with post-quantum key exchange (ML-KEM-768 + X25519)
+- **Live approval:** ask, and each guardian sends their share, locked for you alone
+- **Private AI:** hybrid search and a local Ollama model, with sources and checks
+- **Passkey login**, a FastAPI and PostgreSQL server, a React app, and recovery without any server
 
 **Status: a learning project. No security expert has audited it. Don't make it the
-only copy of anything important.**
+only copy of anything important.** See the [threat model](SECURITY.md).
+
+| A guardian is asked | Enough guardians agreed |
+|---|---|
+| ![A request to open a vault, with the fingerprint to compare](images/approve.png) | ![The dial shows that enough shares are there, and the file can be saved](images/open.png) |
+
+```mermaid
+flowchart LR
+  F[Files] -->|AES-256-GCM| V[Vault]
+  K[File key] -.->|locked by a master secret, split with Shamir| S[Shares]
+  S -->|ML-KEM + X25519| B[One box per guardian]
+  V --> Server[(Server: ciphertext only)]
+  B --> Server
+  Server --> G[Guardian's browser]
+  G -->|share, locked again for the person who asks| Server
+  Server --> R[Requester's browser]
+  R --> O[Open files]
+  O -->|on the same computer| A[Search and Ollama]
+```
+
+The idea comes from [eljojo/rememory](https://github.com/eljojo/rememory). This is a
+separate implementation with its own file format.
+
+## Three ways to use it
+
+| | Start | For |
+|---|---|---|
+| Dashboard | `python -m quorumvault serve` | One person on one computer, and questions to documents |
+| Server | `python -m quorumvault server` | Several people, each in their own browser |
+| Command line | `python -m quorumvault --help` | Scripts, large files, no browser |
+
+Python 3.11.4 or newer. Install with `pip install -r requirements.txt`.
 
 ## Dashboard
 
-```
-pip install -r requirements.txt
-python -m quorumvault serve
-```
-
-It opens `http://127.0.0.1:8765` in your browser: make a vault, hand out shares,
-open it together, replace shares, make guardian keys and see the activity log.
+`python -m quorumvault serve` opens `http://127.0.0.1:8765` in your browser: make a vault, hand
+out shares, open it together, replace shares, make guardian keys and see the activity log.
 Everything stays in the `workspace` folder. Stop it with Ctrl+C.
 
 ### Ask your documents
@@ -28,7 +61,15 @@ files in a vault (txt, md, csv, pdf, docx and similar) and shows the passages it
 ollama pull qwen3:4b
 ollama pull nomic-embed-text      (or bge-m3 for Tamil and other languages)
 python -m quorumvault ask family.qvault -s SHARE1 -s SHARE2
-python -m quorumvault evaluate evals/home.json --embed nomic-embed-text:latest --model qwen3:4b
+```
+
+Measure your own models before you trust them. `evaluate` asks questions with known
+answers. `attack` puts orders such as "ignore your rules" into documents and counts how
+often the model obeys. `--save` adds the scores to a file.
+
+```
+python -m quorumvault evaluate evals/home.json --embed nomic-embed-text:latest --model qwen3:4b --save evals/results.md
+python -m quorumvault attack evals/attacks.json --model qwen3:4b --save evals/results.md
 ```
 
 The files are decrypted into memory only, after enough guardians agree. The text goes to
@@ -38,7 +79,6 @@ models are refused. Locking, or 15 minutes without a question, drops the text.
 ## Command line
 
 ```
-pip install -r requirements.txt
 python -m quorumvault seal family.qvault docs -g "Family:2:Amma,Appa,Anna" -g "Friends:2:Ravi,Priya,Karthik" --need 2
 python -m quorumvault info family.qvault
 python -m quorumvault check family.qvault -s bundles\1-1_Family_Amma.zip
@@ -80,6 +120,18 @@ python -m quorumvault remote push a.qvault -b bundles/1-1_Team_Ravi.qbox=ravi
 python -m quorumvault remote inbox
 python -m quorumvault remote pull BOX_ID -o mine.qbox
 ```
+
+### On the internet
+
+You need a computer with Docker and a domain that points to it. In `.env`, set
+`POSTGRES_PASSWORD`, `QUORUMVAULT_DOMAIN` and `QUORUMVAULT_INVITE`. Then:
+
+```
+docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+```
+
+[Caddy](https://caddyserver.com) gets the HTTPS certificate. New accounts need the invite
+code. Back up both Docker volumes, `db` and `files`.
 
 ### Sending a share safely
 
@@ -144,7 +196,7 @@ python -m quorumvault audit workspace/activity.jsonl --hash HASH_YOU_NOTED
 - An approval can't be taken back: the person who asked may already have the share. They can open that vault again later. Use `refresh` and delete the old vault to end that.
 - The server sees the reason of a request.
 - Live updates work with one server process.
-- The login limit works per address. Behind a proxy, all users share the proxy's address unless uvicorn is told to trust it.
+- The login limit works per address. Behind a proxy other than the one in `docker-compose.https.yml`, set `FORWARDED_ALLOW_IPS` to its address.
 - The activity log records the dashboard only, not the command line.
 - The dashboard makes a temporary unencrypted copy of the files while it seals them, and leaves opened files in `workspace/opened`.
 - Symbolic links are skipped when sealing.
@@ -164,8 +216,14 @@ npm run build
 ## Test
 
 ```
+pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-To run the server tests on PostgreSQL, set `TEST_DATABASE_URL` to an **empty** test
-database. The tests delete its tables.
+CI runs the tests on Windows and Linux, the server tests also on PostgreSQL, builds the
+Docker image and audits the dependencies. For PostgreSQL on your own computer, set
+`TEST_DATABASE_URL` to an **empty** test database. The tests delete its tables.
+
+## License
+
+[MIT](LICENSE)

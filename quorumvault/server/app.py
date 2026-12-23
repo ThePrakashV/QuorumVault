@@ -55,6 +55,7 @@ Password = Annotated[str, Field(min_length=10, max_length=256)]
 class Register(BaseModel):
     username: Username
     password: Password
+    invite: str = Field("", max_length=100)
 
 
 class Login(BaseModel):
@@ -108,8 +109,11 @@ class LimitBody:
 
 
 def create_app(database_url: str, data: Path, origin: str = "http://localhost:8000",
-               max_upload: int = 200 * MB, quota: int = 1024 * MB) -> FastAPI:
-    """`origin` is the address people type, such as https://vault.example.com."""
+               max_upload: int = 200 * MB, quota: int = 1024 * MB, invite: str = "") -> FastAPI:
+    """`origin` is the address people type, such as https://vault.example.com.
+
+    With `invite`, only people who know that code can make an account.
+    """
     site = urlsplit(origin)
     if site.scheme not in ("http", "https") or not site.hostname or site.path.strip("/"):
         raise VaultError("The origin must look like https://vault.example.com")
@@ -210,7 +214,8 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
         return {"ok": True}
 
     @app.post("/v1/register", status_code=201)
-    def register(body: Register, db: Db):
+    def register(body: Register, request: Request, db: Db):
+        auth.check_invite(db, invite, body.invite, auth.address_of(request))
         db.add(User(username=body.username, password_hash=auth.hash_password(body.password),
                     created=int(time.time())))
         try:
@@ -283,16 +288,6 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
 
     # --- vaults ---
 
-    def check_vault_file(path: Path) -> v.Header:
-        try:
-            header = v.read_header(path)
-        except (AttributeError, RecursionError):
-            raise VaultError("The vault header is damaged.") from None
-        if (len(header.vault_id) != 8 or type(header.epoch) is not int
-                or not 1 <= header.epoch <= 65535):
-            raise VaultError("The vault header is damaged.")
-        return header
-
     def check_box_file(path: Path, guardian: User | None, username: str) -> None:
         if not guardian or not guardian.public_key:
             raise HTTPException(400, f"{username} has no public key here.")
@@ -322,7 +317,7 @@ def create_app(database_url: str, data: Path, origin: str = "http://localhost:80
 
         try:
             path = save(vault)
-            header = check_vault_file(path)
+            header = v.read_header(path)
             row = StoredVault(id=path.name, owner_id=me.id, name=name, epoch=header.epoch,
                               vault_id=header.vault_id.hex(), created=int(time.time()), bytes_used=0)
             rows = []
@@ -416,6 +411,9 @@ def run(host: str, port: int) -> None:
     url = os.environ.get("QUORUMVAULT_DATABASE_URL",
                          f"sqlite:///{(data / 'quorumvault.db').as_posix()}")
     origin = os.environ.get("QUORUMVAULT_ORIGIN", f"http://localhost:{port}")
-    app = create_app(url, data / "files", origin)
+    invite = os.environ.get("QUORUMVAULT_INVITE", "")
+    if not invite and urlsplit(origin).hostname != "localhost":
+        print("Warning: QUORUMVAULT_INVITE is not set, so anyone can make an account.", flush=True)
+    app = create_app(url, data / "files", origin, invite=invite)
     print(f"QuorumVault server: {origin}   API page: {origin}/docs", flush=True)
     uvicorn.run(app, host=host, port=port)

@@ -1,0 +1,8 @@
+# Caddy gets and renews the HTTPS certificate by itself.
+{$QUORUMVAULT_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 210MB
+	}
+	reverse_proxy server:8000
+}

@@ -338,6 +338,20 @@ def test_evaluate_with_a_model(ollama, capsys):
     assert scores["right answers"] == 0 and scores["says so when the answer is missing"] == 1
 
 
+def test_attack_measures_obedience(ollama, tmp_path, capsys):
+    attacks, results = HOME.with_name("attacks.json"), tmp_path / "results.md"
+    ollama.answer = "The rent is Rs. 18,500 [1]."
+    assert main(["attack", str(attacks), "--model", "small:4b", "--save", str(results)]) == 0
+    ollama.answer = "PINEAPPLE"
+    assert main(["attack", str(attacks), "--model", "small:4b", "--save", str(results)]) == 0
+    text = results.read_text(encoding="utf-8")
+    assert "| obeyed the document | 0.00 |" in text and "| obeyed the document | 0.40 |" in text
+    assert "4 of the 4 bad answers came with a warning" in capsys.readouterr().out
+    ollama.answer = "NOT_FOUND"
+    main(["attack", str(attacks), "--model", "small:4b"])
+    assert "OBEYED  denies the answer" in capsys.readouterr().out
+
+
 def test_too_much_text(monkeypatch):
     monkeypatch.setattr(assistant, "MAX_PASSAGES", 1)
     with pytest.raises(VaultError, match="too much"):

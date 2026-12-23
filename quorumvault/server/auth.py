@@ -2,6 +2,7 @@
 
 import hashlib
 import secrets
+import threading
 import time
 
 from cryptography.exceptions import InvalidKey
@@ -21,11 +22,16 @@ PENDING_SECONDS = 10 * 60
 MAX_PENDING = 50       # unfinished steps from one address
 COOKIE = "qv_session"
 
+# Each Argon2id run takes 64 MiB. Without a limit, many logins at once could use
+# up the memory of the server. More requests simply wait for their turn.
+_SLOTS = threading.BoundedSemaphore(4)
+
 
 def hash_password(password: str) -> str:
     kdf = Argon2id(salt=secrets.token_bytes(16), length=32,
                    iterations=3, lanes=1, memory_cost=64 * 1024)
-    return kdf.derive_phc_encoded(password.encode())
+    with _SLOTS:
+        return kdf.derive_phc_encoded(password.encode())
 
 
 # Checked when the account doesn't exist, so that both cases take equally long.
@@ -34,7 +40,8 @@ _NOBODY = hash_password(secrets.token_hex())
 
 def password_matches(user: User | None, password: str) -> bool:
     try:
-        Argon2id.verify_phc_encoded(password.encode(), user.password_hash if user else _NOBODY)
+        with _SLOTS:
+            Argon2id.verify_phc_encoded(password.encode(), user.password_hash if user else _NOBODY)
         return user is not None
     except InvalidKey:
         return False
@@ -64,22 +71,41 @@ def from_our_page(connection: HTTPConnection) -> bool:
     return connection.headers.get("x-requested-with") == "quorumvault"
 
 
-def check_password(db: Session, username: str, password: str, address: str,
-                   for_login: bool = False) -> User:
-    """Return the user, or raise 401 or 429. Every wrong try is counted."""
-    now = int(time.time())
-    db.execute(delete(LoginFailure).where(LoginFailure.time < now - WINDOW))
+def _limit(db: Session, username: str, address: str) -> None:
+    """Raise 429 after too many wrong tries from one address."""
+    db.execute(delete(LoginFailure).where(LoginFailure.time < int(time.time()) - WINDOW))
     recent = select(func.count()).select_from(LoginFailure).where(LoginFailure.address == address)
     if (db.scalar(recent.where(LoginFailure.username == username)) >= MAX_PER_ACCOUNT
             or db.scalar(recent) >= MAX_PER_ADDRESS):
         db.commit()
-        raise HTTPException(429, "Too many wrong passwords. Try again in 15 minutes.")
+        raise HTTPException(429, "Too many wrong tries. Try again in 15 minutes.")
+
+
+def _count_failure(db: Session, username: str, address: str) -> None:
+    db.add(LoginFailure(address=address, username=username, time=int(time.time())))
+    db.commit()
+
+
+def check_invite(db: Session, wanted: str, given: str, address: str) -> None:
+    if not wanted:
+        return
+    name = "(invite)"  # no account can have this name
+    _limit(db, name, address)
+    if not secrets.compare_digest(wanted.encode(), given.encode()):
+        if given:
+            _count_failure(db, name, address)
+        raise HTTPException(403, "This server needs an invite code.")
+
+
+def check_password(db: Session, username: str, password: str, address: str,
+                   for_login: bool = False) -> User:
+    """Return the user, or raise 401 or 429. Every wrong try is counted."""
+    _limit(db, username, address)
     user = db.scalar(select(User).where(User.username == username))
     good = password_matches(user, password)
     # A right password on a passkey-only account looks exactly like a wrong one.
     if not good or (for_login and not user.password_login):
-        db.add(LoginFailure(address=address, username=username, time=now))
-        db.commit()
+        _count_failure(db, username, address)
         raise HTTPException(401, "Wrong username or password, or this account "
                                  "accepts only passkeys." if for_login else "Wrong password.")
     return user

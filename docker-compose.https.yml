@@ -1,0 +1,23 @@
+# For a server on the internet, together with docker-compose.yml. See the README.
+services:
+  server:
+    ports: !reset []  # only Caddy can reach it
+    environment:
+      QUORUMVAULT_ORIGIN: https://${QUORUMVAULT_DOMAIN:?Put QUORUMVAULT_DOMAIN in .env}
+      QUORUMVAULT_INVITE: ${QUORUMVAULT_INVITE:?Put QUORUMVAULT_INVITE in .env}
+      # Caddy tells us the real address of each visitor. The login limits need it.
+      FORWARDED_ALLOW_IPS: "*"
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      QUORUMVAULT_DOMAIN: ${QUORUMVAULT_DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on: [server]
+    restart: unless-stopped
+
+volumes:
+  certificates:
